@@ -1,0 +1,8 @@
+Package {
+    name: "rose"
+    src: "."
+    entry: "rose.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["rose_*"] }
+}

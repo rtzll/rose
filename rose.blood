@@ -1,0 +1,495 @@
+namespace rose
+
+// Shared f32 buffer. Header = growth state and landmarks, then seven floats/site.
+// Depth, character, palette, intensity, organ, growth coordinate, grain.
+pub fn root() {}
+priv const COLS: i32 = 224
+priv const ROWS: i32 = 180
+priv const BASE: u64 = 1024
+priv const STRIDE: u64 = 7
+priv const PI: f32 = 3.14159265
+priv const DX: f32 = 6.0
+priv const DY: f32 = 7.65
+@inline
+priv fn low(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline
+priv fn high(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline
+priv fn clamp(x: f32) -> f32 { low(1.0, high(0.0, x)) }
+@inline
+priv fn smooth(x: f32) -> f32 {
+    let v = clamp(x)
+    v * v * (3.0 - 2.0 * v)
+}
+@inline
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+@inline
+priv fn sq(x: f32) -> f32 { x * x }
+@inline
+priv fn mag(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+@overflow(wrap)
+priv fn noise(n: u32) -> f32 {
+    let v = n * 747796405u32 + 2891336453u32
+    let k = ((v >> 22) ^ v) * 277803737u32
+    ((k >> 22) ^ k).to_f32() * 0.00000000023283064
+}
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32, z: f32, u: f32, v: f32, light: f32, hue: f32 }
+@derive(Copy)
+priv struct Ink { id: f32, kind: i32, pulse: f32, lift: f32 }
+@inline
+priv fn point(x: f32, y: f32, z: f32, u: f32, v: f32, light: f32, hue: f32) -> Point {
+    Point { x: 112.0 + x / DX, y: 172.0 - y / DY, z, u, v, light, hue }
+}
+
+// Scan projected triangles directly on the character lattice. u runs along
+// a vein, v from one margin to the other. The nearest surface wins.
+priv fn triangle(mut grid: [f32], a: Point, b: Point, c: Point, ink: Ink) {
+    let bx = b.x - a.x
+    let by = b.y - a.y
+    let cx = c.x - a.x
+    let cy = c.y - a.y
+    let area = bx * cy - by * cx
+    if mag(area) < 0.00001 { return }
+    let left = high(0.0, low(a.x, low(b.x, c.x)).ceil()).to_i32()
+    let right = low(223.0, high(a.x, high(b.x, c.x)).floor()).to_i32()
+    let top = high(0.0, low(a.y, low(b.y, c.y)).ceil()).to_i32()
+    let bottom = low(179.0, high(a.y, high(b.y, c.y)).floor()).to_i32()
+    let inv = 1.0 / area
+    let tx = if b.u != a.u { bx } else { cx }
+    let ty = if b.u != a.u { by } else { cy }
+    for y in top..=bottom {
+        let dy = y.to_f32() - a.y
+        for x in left..=right {
+            let dx = x.to_f32() - a.x
+            let s = (dx * cy - dy * cx) * inv
+            let t = (dy * bx - dx * by) * inv
+            let w = 1.0 - s - t
+            if s < -0.0001 || t < -0.0001 || w < -0.0001 { continue }
+            let at = BASE + (y * COLS + x).to_u64() * STRIDE
+            let depth = a.z * w + b.z * s + c.z * t
+            if depth < grid[at] { continue }
+            let u = a.u * w + b.u * s + c.u * t
+            let v = a.v * w + b.v * s + c.v * t
+            let grain = grid[at + 6]
+            let rim = high(smooth((mag(v) - 0.90) * 12.0), smooth((u - 0.936) * 17.0))
+            let light = a.light * w + b.light * s + c.light * t
+            let hue = a.hue * w + b.hue * s + c.hue * t
+            let streak = sq(sq((v * 34.0 + u * 3.1 + ink.id).cos()))
+            let wave = if ink.kind == 2 { smooth(1.0 - mag(ink.pulse - u - v * 0.09) * 4.0) } else { 0.0 }
+            let glint = smooth((grain - 0.93) * 16.0)
+            let petal = ink.kind >= 2
+            let value = light * (0.84 + 0.24 * grain + 0.14 * streak)
+                       + 0.13 * rim + glint * 0.10 + 0.024 * wave + ink.lift * (0.25 + 0.23 * rim)
+            let g: f32 = if mag(tx) > mag(ty) * 2.2 { 3.0 } else if mag(ty) > mag(tx) * 1.85 { 0.0 }
+                         else if tx * ty > 0.0 { 1.0 } else { 2.0 }
+            if petal && (u > 0.71 + 0.19 * v || value > 0.69 || grain < 0.14) {
+                g = 7.0 + (grain * 8.0).floor()
+                if value > 0.85 { g = 15.0 + (grain * 5.0).floor() }
+                if value < 0.32 { g = 4.0 + (grain * 5.0).floor() }
+            } else if grain < 0.13 { g = 4.0 }
+            if !petal && mag(tx) > mag(ty) * 0.32 && grain > 0.23 { g = if tx * ty > 0.0 { 1.0 } else { 2.0 } }
+            if rim > 0.76 && grain < 0.6 { g = 3.0 }
+            if !petal && value > 0.95 { g = 12.0 }
+            grid[at] = depth
+            grid[at + 1] = g
+            grid[at + 2] = if petal { high(0.0, low(5.0, (hue + grain * 0.98).floor())) }
+                           else { 6.0 + (grain * 2.8).floor() }
+            grid[at + 3] = clamp(value)
+            grid[at + 4] = ink.id
+            grid[at + 5] = u
+        }
+    }
+}
+
+priv fn quad(mut grid: [f32], a: Point, b: Point, c: Point, d: Point, ink: Ink) {
+    triangle(mut grid, a, b, d, ink)
+    triangle(mut grid, c, d, b, ink)
+}
+
+// Organs 1..30 are petals, 31..35 are leaves, 36..40 are thorns. Each has a 24-float record.
+// 0 age since release (-1 means attached), 1 hover, 2 seed, 3..5 anchor,
+// 6..9 offsets and velocities, 10..14 frozen pose, 15..16 grab deformation.
+priv const N: u64 = 40
+priv fn slot(id: u64) -> u64 { 32 + 24 * id }
+priv struct Pose {
+    id: f32, seed: f32, time: f32, wind: f32, angle: f32, pulse: f32
+    lift: f32, scale: f32, age: f32, ax: f32, ay: f32, az: f32
+    dx: f32, dy: f32, roll: f32, tilt: f32, bend: f32, stretch_x: f32, stretch_y: f32
+}
+priv fn pose(g: [f32], id: u64) -> Pose {
+    let a = slot(id)
+    let age = g[a]
+    let flying = age >= 0.0 && age < 3.1
+    let t = if flying { age } else { 0.0 }
+    let seed = g[a+2]
+    let sign: f32 = if seed < 0.5 { -1.0 } else { 1.0 }
+    let scale = if flying { 1.0 - 0.37 * smooth(t * 0.9) }
+                else if age < 0.0 { 1.0 } else { smooth((age - 3.15) / 2.1) }
+    Pose {
+        id: id.to_f32(), seed
+        time: if flying { g[a+10] } else { g[0] }
+        wind: if flying { g[a+11] } else { g[1] }
+        angle: if flying { g[a+12] } else { g[2] }
+        pulse: if flying { -5.0 } else { g[3] }
+        lift: if flying { g[a+13] * clamp(1.0 - t) } else { g[a+1] }
+        scale, age: if flying { t } else { -1.0 }
+        ax: g[a+3], ay: g[a+4], az: g[a+5]
+        dx: if flying { g[a+6] } else { g[a+15] }
+        dy: if flying { g[a+7] } else { g[a+16] }
+        roll: sign * (t * (1.21 + seed) + 0.63 * (t * 3.8).sin())
+        tilt: if id > 35 { 0.54 * (t * 6.5).sin() } else { (t * (4.8 + seed)).sin() * 1.15 + t * 1.69 }
+        stretch_x: g[a+17], stretch_y: g[a+18]
+        bend: if flying { g[a+13] } else { g[a+1] }
+    }
+}
+
+// Keep the actual lifted mesh at release. Rotate it first around the tangent
+// and then in the image plane while it loses altitude.
+priv fn project(h: Pose, x: f32, y: f32, z: f32, u: f32, v: f32, light: f32, hue: f32) -> Point {
+    if h.age < 0.0 {
+        let flex = 0.22 + 0.78 * u
+        return point(x + h.dx * flex, y + h.dy * flex, z, u, v, light, hue)
+    }
+    let relax = (0.22 + 0.78 * u) * (1.0 - smooth(h.age * 2.4))
+    let delta = x - h.ax + relax * h.stretch_x
+    let depth = z - h.az
+    let vertical = y - h.ay + relax * h.stretch_y
+    let shrink = h.scale
+    let across = delta * h.tilt.cos() - depth * h.tilt.sin()
+    let along = delta * h.tilt.sin() + depth * h.tilt.cos()
+    let px = across * h.roll.cos() - vertical * h.roll.sin()
+    let py = vertical * h.roll.cos() + across * h.roll.sin()
+    let front = 880.0 * smooth(h.age * 3.4)
+    point(h.ax + h.dx + shrink * px, h.ay + h.dy + shrink * py,
+        h.az + along * shrink + front, u, v, light * (1.0 - 0.16 * mag(h.tilt.sin())) + 0.14 * smooth(h.age * 3.6), hue)
+}
+
+// Golden-angle phyllotaxis. Each petal wraps around the axis. The rim
+// rolls back as it opens, exposing the tighter whorl underneath.
+priv fn petal(mut g: [f32], h: Pose) {
+    let q = (h.id - 1.0) / 29.0
+    let b = smooth((h.time - 1.55 - 0.34 * q) / 1.8)
+    if b < 0.005 || h.scale < 0.005 { return }
+    let size = b * h.scale
+    let open = smooth((h.time - 2.6 - 0.8 * (1.0-q) - 0.37 * h.seed) / 2.27)
+    let phase = h.seed * 6.283
+    let angle = h.angle + 2.399963 * h.id + 0.14 * phase.sin()
+    let inner = 1.0 - q
+    let arch = (1.52 - 0.58*q) * (1.0 + 0.11 * phase.cos())
+    let radius = (21.0 + q * (406.0 + q * 7.0)) * (0.94 + h.seed * 0.12)
+    let tall = mix(298.0 + 46.0 * q, 374.0 - 92.0 * sq(q), open) + 23.0 * phase.sin()
+    let origin = 773.0
+    let ink = Ink { id: h.id, kind: 2, pulse: h.pulse * 2.7 - 1.05 - q * 0.35, lift: h.lift + 0.34 * (1.0 - h.scale) }
+    let prev = [point(0.0,0.0,0.0,0.0,0.0,0.0,0.0); 33]
+    for i: i32 in 0..=23 {
+        let u = i.to_f32() / 23.0
+        let roll = sq(sq(u)) * u
+        let span = arch * (0.31 + 0.71 * (PI * 0.79 * u).sin())
+        let last = prev[0]
+        for j: u64 in 0..=32 {
+            let v = j.to_f32() / 16.0 - 1.0
+            let a = angle + span * v + (0.10 + 1.15 * inner) * u
+            let curl = (v * 5.2 + phase + 1.8 * u).sin()
+            let fold = (v * 9.0 + phase - u * 2.2).sin()
+            let lip = (v * 15.0 - phase + h.time * 0.28).sin()
+            let ridge = 0.78 + 0.22 * curl
+            let radial = radius * (0.73 * (u * 1.55).sin() + 0.27 * roll)
+            let budR = (21.0 + q * 100.0) * (0.70 * (u * 2.65).sin() + u * 0.32)
+            let r = mix(budR, radial, open) * (1.0 - 0.17 * sq(v) + (0.18 + 0.19 * inner) * v + 0.047 * fold * u)
+                  + (h.bend * 19.0 + 10.0 * curl) * roll
+            let vertical = tall * (u * 1.46).sin() - 78.0 * sq(q) * roll * open
+                         - (13.0 + q * 78.0) * sq(v) * u + ((6.0 + q*11.0) * curl + 6.0 * q * lip) * roll + h.bend * u * 27.0
+            let x = r * a.sin()
+            let z = r * a.cos()
+            let y = vertical * 0.565 - z * 0.825
+            let depth = vertical * 0.825 + z * 0.565
+            let px = h.wind + size * (x * 0.985 - 0.17 * y)
+            let py = origin + size * (y * 0.985 + 0.17 * x)
+            let edge = smooth((u - 0.806) * 5.2)
+            let shine = smooth(0.4 - 0.31 * a.sin() + 0.16 * fold + 0.15 * curl)
+            let light = 0.065 + 0.17 * u + 0.14 * shine + 0.06 * fold * u
+                      + edge * (0.19 + 0.28 * ridge) + 0.04 * sq(v)
+            let tint = 1.0 + edge * 1.8 + 0.63 * curl + shine
+            let p = project(h, px, py, size * depth, u, v, light, tint)
+            let old = prev[j]
+            if j > 0 && i > 0 { quad(mut g, last, prev[j-1], p, old, ink) }
+            prev[j] = p
+            last = old
+        }
+    }
+}
+priv fn stem_x(t: f32, wind: f32) -> f32 {
+    28.0 * (t * 5.7 + 0.58).sin() + 17.0 * (1.0 - t) + wind * sq(t)
+}
+
+priv fn stalk(mut g: [f32]) {
+    let wind = g[1]
+    let growth = smooth(0.13 + g[0] * 0.52)
+    let ink = Ink { id: 0.0, kind: 1, pulse: 0.0, lift: 0.0 }
+    let prev = [point(0.0,0.0,0.0,0.0,0.0,0.0,0.0); 7]
+    for i: i32 in 0..=96 {
+        let t = i.to_f32() * growth / 96.0
+        let x = stem_x(t, wind)
+        let y = 773.0 * t
+        let last = prev[0]
+        for j: u64 in 0..=6 {
+            let v = j.to_f32() / 3.0 - 1.0
+            let p = point(x + v * (12.0 + 14.0 * sq(sq(t))), y, -16.0, t, v, 0.43 + v * -0.23 + 0.24 * (1.0 - sq(v)), 6.0)
+            let old = prev[j]
+            if j > 0 && i > 0 { quad(mut g, last, prev[j-1], p, old, ink) }
+            prev[j] = p
+            last = old
+        }
+    }
+}
+
+// Short, hooked blades seated at five nodes. Grow length and thickness from
+// the attachment point. Keep the same mesh and captured pose during flight.
+priv fn thorn(mut g: [f32], h: Pose) {
+    let index = h.id.to_i32() - 36
+    let node = 0.081 + index.to_f32() * 0.124
+    let side: f32 = if index % 2 == 0 { -1.0 } else { 1.0 }
+    let grown = smooth((smooth(0.13 + h.time * 0.52) - node) * 7.0)
+    let size = grown * (if h.age < 0.0 { h.scale } else { 1.0 })
+    if size < 0.005 { return }
+    let x = stem_x(node, h.wind) + side * 8.0
+    let y = node * 773.0
+    let ink = Ink { id: if h.age < 0.0 { h.id } else { -h.id }, kind: 1, pulse: 0.0, lift: h.lift }
+    let length = 45.0 + 5.0 * h.seed + 8.0 * h.bend
+    let last_top = point(x,y,-10.0,0.0,0.0,0.0,6.0)
+    let last_base = last_top
+    for i: i32 in 0..=8 {
+        let u = i.to_f32() / 8.0
+        let px = x + side * size * length * u
+        let py = y + size * (h.bend * 7.0 * u - 26.0 * sq(u))
+        let width = 19.0 * size * (1.0 - u) * (1.0 - 0.29 * u)
+        let top = project(h, px, py+width, -9.0, u, 0.7, 0.74+0.25*u, 6.0)
+        let bottom = project(h, px, py-width, -9.0, u, -0.7, 0.33+0.57*u, 6.0)
+        if i > 0 { quad(mut g, last_top, top, bottom, last_base, ink) }
+        last_top = top
+        last_base = bottom
+    }
+}
+
+// A serrated blade with a petiole, central rib and radiating minor veins.
+priv fn leaf(mut g: [f32], h: Pose) {
+    let n = h.id.to_i32()
+    let node: f32 = if n == 31 || n == 32 { 0.513 } else if n == 33 || n == 34 { 0.33 } else { 0.20 }
+    let reach: f32 = if n == 31 { -375.0 } else if n == 32 { -265.0 } else if n == 33 { 381.0 } else if n == 34 { 232.0 } else { -208.0 }
+    let rise: f32 = if n == 31 { 107.0 } else if n == 32 { -65.0 } else if n == 33 { 247.0 } else if n == 34 { -31.0 } else { 113.0 }
+    let size = smooth((h.time - 1.6 * node - 0.24) / 1.42) * (if h.age < 0.0 { h.scale } else { 1.0 })
+    if size < 0.005 { return }
+    let x = stem_x(node, h.wind)
+    let y = node * 773.0
+    let ink = Ink { id: if h.age < 0.0 { h.id } else { -h.id }, kind: 1, pulse: 0.0, lift: h.lift }
+    let prev = [point(0.0,0.0,0.0,0.0,0.0,0.0,0.0); 15]
+    for i: i32 in 0..=44 {
+        let u = i.to_f32() / 44.0
+        let t = clamp((u - 0.25) / 0.75)
+        let blade = high(0.0, (PI*t).sin()) * (1.1 - 0.23*t)
+        let width = 4.0 + mag(reach) * 0.194 * blade * (if i % 2 == 0 { 1.0 } else { 0.87 })
+        let last = prev[0]
+        for j: u64 in 0..=14 {
+            let v = j.to_f32() / 7.0 - 1.0
+            let mid = 1.0 - smooth(mag(v) * 6.8)
+            let vein = high(0.0, ((t - mag(v)*0.15) * 36.0).cos())
+            let px = x + size * (reach * u - width * v * rise / reach + h.wind * u * 0.34)
+            let py = y + size * (rise * u + width * v + 48.0 * (PI*u).sin() + h.bend * 18.0 * t)
+            let p = project(h, px, py, -22.0 + h.id + width * sq(v) * 0.42, u, v,
+                   0.22 + 0.48 * mid + 0.32 * sq(vein) - 0.16 * v + 0.15 * sq(v), 6.0)
+            let old = prev[j]
+            if j > 0 && i > 0 { quad(mut g, last, prev[j-1], p, old, ink) }
+            prev[j] = p
+            last = old
+        }
+    }
+}
+@export("rose_init")
+pub fn export_init(mut g: [f32], seed: u32, start: f32) {
+    init(mut g, seed, start)
+}
+priv fn init(mut g: [f32], seed: u32, start: f32) {
+    for elem in mut g { elem = 0.0 }
+    g[0] = start
+    g[4] = noise(seed) * 6.28
+    // Visible serials change on replacement. Mesh slots stay fixed for picking.
+    g[13] = 30.0 // petals
+    g[14] = 5.0  // thorns
+    g[15] = 5.0  // leaves
+    for k: u64 in 0..(COLS * ROWS).to_u64() {
+        g[BASE+k*STRIDE+6] = noise(k.to_u32() + (seed % 65536) * 317)
+    }
+    for id: u64 in 1..=N {
+        let a = slot(id)
+        g[a] = -1.0
+        g[a+19] = if id <= 30 { id.to_f32() } else if id <= 35 { (id-30).to_f32() } else { (id-35).to_f32() }
+        g[a+2] = noise((seed % 65536) * 37 + id.to_u32())
+    }
+}
+
+// Each petal owns 24 jets of nine drops after the character grid.
+// A drop stores x, y, vx, vy in world units, diameter in cells and lifetime.
+priv const SPRAY: u64 = BASE + 224 * 180 * STRIDE
+priv const DROPS: u64 = 216
+priv fn spray_start(id: u64) -> u64 { SPRAY + (id - 1) * DROPS * 6 }
+
+priv fn burst(mut g: [f32], id: u64, vx: f32, vy: f32) {
+    let a = slot(id)
+    let start = spray_start(id)
+    let seed = (g[a+2] * 65535.0).to_u32() * 8192 + g[a+19].to_u32() % 8192
+    // Reservoir sample the exposed surface for the smaller jets. The main
+    // jets start at the actual point of contact, including the drag offset.
+    let sites = [0u64; 10]
+    let seen: u64 = 0
+    for k: u64 in 0..(COLS * ROWS).to_u64() {
+        let at = BASE + k * STRIDE
+        if g[at] < -950.0 || g[at+4] != id.to_f32() { continue }
+        let j = if seen < 10 { seen } else { (noise(seed + k.to_u32()) * (seen + 1).to_f32()).to_u64() }
+        if j < 10 { sites[j] = k }
+        seen += 1
+    }
+    for jet: u64 in 0..24 {
+        let key = seed + jet.to_u32() * 97
+        let angle = noise(key) * 2.0 * PI
+        let speed = 440.0 + 1080.0 * noise(key+1)
+        let x = g[a+3]
+        let y = g[a+4]
+        if jet >= 14 && jet - 14 < seen {
+            let k = sites[jet - 14]
+            x = ((k % 224).to_f32() - 112.0) * DX
+            y = (172.0 - (k / 224).to_f32()) * DY
+        }
+        for j: u64 in 0..9 {
+            let at = start + (jet * 9 + j) * 6
+            let n = key + 2 + j.to_u32() * 5
+            let spread = j.to_f32() / 8.0
+            let dir = angle + (noise(n) - 0.5) * (0.036 + 0.72 * sq(spread))
+            let v = speed * (1.0 - 0.72 * spread + noise(n+1) * 0.11)
+            g[at] = x
+            g[at+1] = y
+            g[at+2] = dir.cos() * v + 1.32 * vx + x * 0.51
+            g[at+3] = dir.sin() * v + 1.32 * vy + 155.0
+            g[at+4] = if j == 0 { 1.5 + 1.3 * noise(n+2) } else { 0.55 + noise(n+2) * (1.08 - 0.64 * spread) }
+            g[at+5] = 0.46 + 0.71 * noise(n+3) + 0.22 * g[at+4]
+        }
+    }
+}
+
+priv fn spray_step(mut g: [f32], id: u64, t: f32, dt: f32) {
+    let start = spray_start(id)
+    for k: u64 in 0..DROPS {
+        let at = start + k * 6
+        if t >= g[at+5] { continue }
+        // Fine mist slows faster than heavy beads.
+        let drag = 1.05 + 0.89 / g[at+4]
+        let vx = g[at+2]
+        let vy = g[at+3]
+        g[at+2] = vx * (1.0 - dt * drag)
+        g[at+3] = vy - (1340.0 + drag * vy) * dt
+        g[at] += (vx + g[at+2]) * 0.5 * dt
+        g[at+1] += (vy + g[at+3]) * 0.5 * dt
+    }
+}
+
+@export("rose_pluck")
+pub fn export_pluck(mut g: [f32], id: i32, col: i32, row: i32, depth: f32, u: f32, vx: f32, vy: f32) -> i32 {
+    pluck(mut g, id, col, row, depth, u, vx, vy)
+}
+priv fn pluck(mut g: [f32], id: i32, col: i32, row: i32, depth: f32, u: f32, vx: f32, vy: f32) -> i32 {
+    if id < 1 || id > N.to_i32() || col < 0 || row < 0 || col >= COLS || row >= ROWS { return 0 }
+    let a = slot(id.to_u64())
+    if g[a] >= 0.0 { return 0 }
+    let flex = 0.22 + 0.78 * clamp(u)
+    let x = (col - 112).to_f32() * DX + g[a+15] * flex
+    let y = (172 - row).to_f32() * DY + g[a+16] * flex
+    g[a] = 0.0
+    g[a+3] = x
+    g[a+4] = y
+    g[a+5] = depth
+    g[10] = 1.0
+    g[11] = col.to_f32()
+    g[12] = row.to_f32()
+    g[a+6] = 0.0
+    g[a+7] = 0.0
+    let left = if id > 35 { id % 2 == 0 } else { x < 0.0 }
+    g[a+8] = (if left { -1.0 } else { 1.0 }) * (if id > 35 { 204.0 } else { 138.0 }) + vx
+    g[a+9] = 119.0 + vy
+    g[a+10] = g[0]
+    g[a+11] = g[1]
+    g[a+12] = g[2]
+    g[a+13] = g[a+1]
+    g[a+17] = g[a+15]
+    g[a+18] = g[a+16]
+    if id <= 30 { burst(mut g, id.to_u64(), vx, vy) }
+    g[5] = low(1.0, g[5] + 0.54)
+    g[6] -= 0.22 * g[a+8]
+    1
+}
+
+@export("rose_step")
+pub fn export_step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
+    step(mut g, delta, hover, dx, dy)
+}
+priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
+    let dt = low(0.055, high(0.0, delta))
+    g[0] += dt
+    g[5] *= 1.0 - dt * 0.48
+    g[6] -= (6.0 * g[6] + 44.0 * g[7]) * dt
+    g[7] += g[6] * dt
+    g[3] += dt * (0.985 + g[5] * 0.72)
+    if g[3] >= 1.0 { g[3] -= 1.0 }
+    g[1] = 6.0 * (g[0] * 0.72).sin() + g[7] + dx * 0.18
+    g[2] = g[4] + 0.018 * (g[0]*0.64).sin()
+    g[8] = 0.0
+    g[9] = 0.0
+    for k: u64 in 0..(COLS * ROWS).to_u64() { g[BASE+k*STRIDE] = -999.0 }
+    stalk(mut g)
+    for id: u64 in 1..=N {
+        let a = slot(id)
+        if g[a] >= 0.0 {
+            let age = g[a]
+            g[a] += dt
+            if age < 3.1 && g[a] >= 3.1 {
+                let serial: u64 = if id <= 30 { 13 } else if id <= 35 { 15 } else { 14 }
+                g[serial] += 1.0
+                g[a+19] = g[serial]
+            }
+            if g[a] >= 5.25 { g[a] = -1.0 }
+            else if g[a] < 3.1 {
+                g[8] += 1.0
+                let t = g[a]
+                if id <= 30 {
+                    if t < 1.8 { spray_step(mut g, id, t, dt) }
+                    continue
+                }
+                let flutter = (t * 6.5 + g[a+2] * 6.28).sin()
+                g[a+8] += (348.0 * flutter - 1.52 * g[a+8]) * dt
+                g[a+9] += (-804.0 - 0.74 * g[a+9] + 131.0 * flutter) * dt
+                g[a+6] += g[a+8] * dt
+                g[a+7] += g[a+9] * dt
+            } else { g[9] += 1.0 }
+        }
+        let hoverable = id.to_i32() == hover && g[a] < 0.0
+        let target: f32 = if hoverable { 1.0 } else { 0.0 }
+        g[a+1] += (target - g[a+1]) * low(1.0, dt * 12.0)
+        g[a+15] = dx * target
+        g[a+16] = dy * target
+        let h = pose(g, id)
+        if id <= 30 { petal(mut g, h) } else if id <= 35 { leaf(mut g, h) } else { thorn(mut g, h) }
+    }
+    // A pressure wave passes through neighboring tissue after release.
+    g[10] = high(0.0, g[10] - dt * 1.24)
+    if g[10] > 0.0 {
+        let radius = (1.0 - g[10]) * 110.0
+        for k: u64 in 0..(COLS * ROWS).to_u64() {
+            let at = BASE+k*STRIDE
+            if g[at] < -950.0 || g[at+4] <= 0.0 || g[at+4] > 30.0 { continue }
+            let x = (k % 224).to_f32() - g[11]
+            let y = ((k / 224).to_f32() - g[12]) * 1.275
+            let wave = smooth(1.0 - mag((x*x+y*y).sqrt() - radius) / 8.0)
+            g[at+3] = clamp(g[at+3] + 0.13 * wave * g[10])
+        }
+    }
+}

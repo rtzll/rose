@@ -1,0 +1,128 @@
+namespace rose
+
+// The host caches mono PCM by voice and pitch. Only playback, mixing and
+// the feedback delay run on the browser's audio clock.
+// 0 splash, 1 heartbeat, 2..3 opening chord, 4 brush, 5 growth, 6 return,
+// 7..8 petal release and 9..10 leaf or thorn release.
+priv const SOUNDS: u64 = 160
+priv fn sound(mut s: [f32], voice: u32, pitch: u32, delay: f32, rate: f32) {
+    if s[48] == 0.0 || s[49] >= 32.0 { return }
+    let at = SOUNDS + 4 * s[49].to_u64()
+    s[at] = voice.to_f32()
+    s[at+1] = pitch.to_f32()
+    s[at+2] = delay
+    s[at+3] = rate
+    s[49] += 1.0
+}
+
+priv fn note(mut s: [f32], voice: u32, pitch: u32, delay: f32) {
+    sound(mut s, voice, pitch, delay, 1.0)
+}
+
+priv fn pluck_sound(mut s: [f32], id: u64, serial: f32) {
+    let n = (id % 5).to_u32()
+    if id <= 30 {
+        sound(mut s, 0, 0, 0.0, 0.94 + ((serial.to_u32()*7)%13).to_f32() * 0.01)
+        note(mut s, 7, 2+n, 0.04)
+        note(mut s, 8, 6+n, 0.115)
+    } else {
+        note(mut s, 9, 2+n, 0.0)
+        note(mut s, 10, 6+n, 0.075)
+    }
+}
+
+@export("rose_sound")
+pub fn set_sound(mut s: [f32], enabled: i32) {
+    s[48] = enabled.to_f32()
+    if enabled != 0 {
+        note(mut s, 2, 2, 0.0)
+        note(mut s, 3, 6, 0.19)
+    }
+}
+
+// Same short noise sequence on every device. Pitch varies with the serial.
+priv fn random(mut seed: u64) -> f64 {
+    seed = (seed * 16807) % 2147483647
+    seed.to_f64() / 2147483647.0
+}
+
+priv fn splash(mut pcm: [f32]) -> u32 {
+    let seed: u64 = 31
+    for i: u64 in 0..4320 { pcm[i] = 0.0 }
+    for j: u64 in 0..26 {
+        let t = j.to_f64() / 26.0
+        let start = ((0.117 * t * t + (if j != 0 { random(mut seed) * 0.009 } else { 0.0 })) * 24000.0).to_u64()
+        let hz = if j > 0 { 440.0 + random(mut seed)*1030.0 } else { 275.0 }
+        let decay = if j > 0 { 0.005 + random(mut seed)*0.007 } else { 0.016 }
+        let level = if j > 0 { 0.023 * (1.0 - 0.5*t) } else { 0.046 }
+        let fuzz: f64 = 0.0
+        for i: u64 in start..4320 {
+            let age = (i-start).to_f64() / 24000.0
+            if age > decay*6.0 { break }
+            let attack = if age * 640.0 < 1.0 { age * 640.0 } else { 1.0 }
+            let phase = 6.283185307179586 * hz * age * (1.0 + (if j > 0 { 19.0 } else { -3.0 }) * age)
+            fuzz += 0.36 * (random(mut seed)*2.0 - 1.0 - fuzz)
+            let sample = level * attack * (-age / decay).exp() * (phase.sin() + (if j > 0 { 0.68 } else { 1.28 }) * fuzz)
+            pcm[i] = (pcm[i].to_f64() + sample).to_f32()
+        }
+    }
+    4320
+}
+
+// Integrate the pitch sweep of each heart sound, then hold at 47 Hz.
+priv fn heartbeat(mut pcm: [f32], rate: f64) -> u32 {
+    let length = (rate * 0.485).to_u64()
+    for i: u64 in 0..length { pcm[i] = 0.0 }
+    for beat: u64 in 0..2 {
+        let start = if beat == 0 { 0u64 } else { (rate*0.205).to_u64() }
+        let freq = if beat == 0 { 83.0f64 } else { 100.0f64 }
+        let peak = if beat == 0 { 0.11f64 } else { 0.06f64 }
+        let slope = (47.0/freq).ln() / 0.13
+        let decay = (0.00005/peak).ln() / 0.24
+        let phase: f64 = 0.0
+        for i: u64 in start..(start+(rate*0.28).to_u64()) {
+            let t = (i-start).to_f64()/rate
+            let hz = if t < 0.13 { freq * (t*slope).exp() } else { 47.0 }
+            let gain = if t < 0.02 { t*peak/0.02 } else if t < 0.26 { peak * ((t-0.02)*decay).exp() } else { 0.00005 }
+            pcm[i] += (gain * phase.sin()).to_f32()
+            phase += 6.283185307179586 * hz / rate
+        }
+    }
+    length.to_u32()
+}
+
+@export("rose_pcm")
+pub fn samples(mut pcm: [f32], voice: u32, pitch: u32, sample_rate: u32) -> u32 {
+    if voice == 0 { return splash(mut pcm) }
+    let rate = sample_rate.to_f64()
+    if voice == 1 { return heartbeat(mut pcm, rate) }
+    let scale = [110.0f64, 164.81, 220.0, 261.63, 329.63, 392.0, 440.0, 523.25, 659.25, 783.99, 880.0]
+    let volumes = [0.09f64, 0.05, 0.023, 0.06, 0.052, 0.079, 0.042, 0.13, 0.068]
+    let durations = [2.0f64, 2.0, 1.3, 2.4, 2.7, 2.7, 2.3, 2.7, 2.3]
+    let ratios = [1.0f64, 2.002, 3.01]
+    let weights = [1.0f64, 0.19, 0.066]
+    let duration = durations[(voice-2).to_u64()]
+    let length = ((duration+0.01)*rate+0.5).to_u64()
+    for i: u64 in 0..length { pcm[i] = 0.0 }
+    for k: u64 in 0..3 {
+        let peak = volumes[(voice-2).to_u64()] * weights[k]
+        let end = duration / ratios[k].sqrt()
+        let factor = ((0.00005/peak).ln() / ((end-0.022)*rate)).exp()
+        // Second-order sinusoid avoids a transcendental call per sample.
+        let phase = 6.283185307179586 * scale[pitch.to_u64()] * ratios[k] / rate
+        let coefficient = 2.0 * phase.cos()
+        let prev = -phase.sin()
+        let value: f64 = 0.0
+        let level = peak
+        for i: u64 in 0..length {
+            let t = i.to_f64()/rate
+            let gain = if t < 0.022 { peak*t/0.022 } else if t < end { level } else { 0.00005 }
+            pcm[i] += (gain*value).to_f32()
+            if t >= 0.022 { level *= factor }
+            let next = coefficient * value - prev
+            prev = value
+            value = next
+        }
+    }
+    length.to_u32()
+}

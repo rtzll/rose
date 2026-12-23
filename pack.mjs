@@ -1,0 +1,32 @@
+import {
+  readFileSync as read,
+  writeFileSync as write,
+  mkdirSync,
+  copyFileSync,
+  existsSync,
+} from 'node:fs';
+
+const wasm = read('rose.wasm');
+const mod = new WebAssembly.Module(wasm);
+if (WebAssembly.Module.imports(mod).length) throw Error('Unexpected host dependency');
+const production = process.argv.includes('--production');
+const origin = production
+  ? new URL(process.env.SITE_URL || 'https://rose.christianrotzoll.com/').origin + '/'
+  : './';
+const js = 'const roseModule = "' + wasm.toString('base64') + '";';
+// Keep license notices with the single-file build when it travels offline.
+const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join('\n');
+const html = read('index.html', 'utf8')
+  .replace('<html lang="en">', () => '<html lang="en">\n<!--\n' + notices + '\n-->')
+  .replace('<script src="module.js"></script>', () => '<script>' + js + '</script>')
+  .replace(
+    '<script src="garden.js"></script>',
+    () => '<script>' + read('garden.js', 'utf8') + '</script>',
+  )
+  .replaceAll('%SITE%', origin);
+mkdirSync('dist', { recursive: true });
+for (const file of ['og.png', 'og-x.png', 'THIRD_PARTY_NOTICES.txt']) {
+  if (!production && !existsSync('public/' + file)) continue;
+  copyFileSync('public/' + file, 'dist/' + file);
+}
+write('dist/index.html', html);
