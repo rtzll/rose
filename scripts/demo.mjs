@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 const fps = 30,
   intro = 2.5,
-  seconds = intro + 10;
+  seconds = intro + 10.5;
 const dir = mkdtempSync(join(tmpdir(), 'rose-film-'));
 const ffmpeg = (...args) =>
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
@@ -16,7 +16,7 @@ try {
   await page.evaluate(
     ({ fps, seconds, intro }) => {
       // Schedule the player's notes, splatter and heartbeat against the film clock.
-      const offline = new OfflineAudioContext(1, 48000 * seconds, 48000);
+      const offline = new OfflineAudioContext(2, 48000 * seconds, 48000);
       let time = 0;
       window.AudioContext = class {
         get sampleRate() {
@@ -33,6 +33,9 @@ try {
         }
         createBufferSource() {
           return offline.createBufferSource();
+        }
+        createStereoPanner() {
+          return offline.createStereoPanner();
         }
         createGain() {
           return offline.createGain();
@@ -55,22 +58,22 @@ try {
       };
 
       // Approach, arrive, press frame, part, and preferred point on its surface.
-      // No pointer movement is sent between down and up, even during the burst.
+      // Pull the first petal slowly, then use stationary clicks for the rapid burst.
       const marks = [
         [2, 14, 28, 39, 472, 744],
         [35, 46, 60, 33, 637, 681],
         // Brush back across the bloom, then hover and hold the first petal.
         [66, 78, null, 0, 211, 362],
         [78, 91, 105, 28, 664, 343],
-        [116, 122, 124, 23, 584, 210],
-        [128, 133, 135, 26, 451, 103],
-        [138, 143, 145, 29, 262, 146],
-        [148, 152, 154, 24, 178, 318],
-        [157, 161, 163, 27, 249, 475],
-        [166, 170, 172, 30, 365, 577],
-        [175, 179, 181, 25, 551, 481],
-        [185, 198, null, 0, 798, 518],
-        [253, 270, null, 28, 664, 343],
+        [131, 137, 139, 23, 584, 210],
+        [143, 148, 150, 26, 451, 103],
+        [153, 158, 160, 29, 262, 146],
+        [163, 167, 169, 24, 178, 318],
+        [172, 176, 178, 27, 249, 475],
+        [181, 185, 187, 30, 365, 577],
+        [190, 194, 196, 25, 551, 481],
+        [200, 213, null, 0, 798, 518],
+        [268, 285, null, 28, 664, 343],
       ];
       let x = 227,
         y = 846,
@@ -134,20 +137,29 @@ try {
             if (s[12] !== id) throw Error('Missed ' + id + ' at frame ' + i);
             click = { x, y };
           }
-          if (i === press + (id === 28 || id > 30 ? 5 : 2)) {
-            if (x !== click.x || y !== click.y) throw Error('Unexpected drag');
+          const held = i - press;
+          if (id === 28 && held > 0 && held <= 17) {
+            const pull = 0.5 - 0.5 * Math.cos(Math.PI * held / 17);
+            x = click.x + 82 * pull;
+            y = click.y - 36 * pull;
+            pointer('move');
+          }
+          if (held === (id === 28 ? 20 : id > 30 ? 5 : 2)) {
+            if (id === 28) {
+              if (s[42] < 0.65 || s[12] !== id) throw Error('Missing elastic pull');
+            } else if (x !== click.x || y !== click.y) throw Error('Unexpected drag');
             pointer('up');
-            click.frame = i;
+            click = { x, y, frame: i };
             if (grid[32 + 24 * id] !== 0) throw Error('Missed release');
             clicks++;
           }
         }
-        if (i === 294) input(5);
+        if (i === 309) input(5);
         window.renderFrame(((frame + 1) * 1000) / fps);
         peak = Math.max(peak, s[34]);
-        if (i === 180 && grid[23] < 0.5) throw Error('Missing rapid-pluck flinch');
-        if (i === 286 && (s[9] !== 28 || s[37] !== 31 || s[39] < 1)) throw Error('Missing petal 31');
-        // A brief recording-only ring marks the stationary click.
+        if (i === 195 && grid[23] < 0.5) throw Error('Missing rapid-pluck flinch');
+        if (i === 301 && (s[9] !== 28 || s[37] !== 31 || s[39] < 1)) throw Error('Missing petal 31');
+        // A brief recording-only ring marks the release point.
         if (click?.frame !== undefined && i - click.frame < 9) {
           const t = (i - click.frame) / 9;
           ui.save();
@@ -163,7 +175,14 @@ try {
       window.renderAudio = async () => {
         if (clicks !== 10 || peak < 100 || grid[13] !== 38 || grid[14] !== 6 || grid[15] !== 6)
           throw Error('Incomplete sequence');
-        const samples = (await offline.startRendering()).getChannelData(0);
+        const audio = await offline.startRendering();
+        const samples = new Float32Array(audio.length * 2);
+        for (let ch = 0; ch < 2; ch++) {
+          const channel = audio.getChannelData(ch);
+          for (let i = 0; i < channel.length; i++) samples[2 * i + ch] = channel[i];
+        }
+        if (!samples.some((v, i) => i % 2 === 0 && Math.abs(v - samples[i + 1]) > 0.001))
+          throw Error('Missing stereo separation');
         const data = new Uint8Array(samples.buffer);
         let result = '';
         for (let k = 0; k < data.length; k += 16384)
@@ -192,7 +211,7 @@ try {
     '-ar',
     '48000',
     '-ac',
-    '1',
+    '2',
     '-i',
     join(dir, 'sound.raw'),
     '-c:v',

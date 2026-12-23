@@ -28,7 +28,13 @@ function play() {
     const source = audio.createBufferSource();
     source.buffer = clips.get(key);
     source.playbackRate.value = s[i + 3];
-    source.connect(voice ? bus : output);
+    const pan = s[288 + (i - 160) / 4];
+    const dest = voice >= 2 && voice <= 10 ? bus : output;
+    if (pan && audio.createStereoPanner) {
+      const node = audio.createStereoPanner();
+      node.pan.value = pan;
+      source.connect(node).connect(dest);
+    } else source.connect(dest);
     source.start(time + s[i + 2]);
   }
   s[49] = 0;
@@ -91,7 +97,8 @@ function draw() {
   const x = s[7], y = s[8];
   if (x < 0) return;
   ui.beginPath();
-  ui.arc(x, y, s[35], 0, Math.PI * 2);
+  ui.ellipse(x, y, s[35] * (1 + 0.85 * s[42]), s[35] * (1 - 0.28 * s[42]),
+    Math.atan2(s[44], s[43]), 0, Math.PI * 2);
   ui.strokeStyle = s[9] ? '#ffebdf' : '#cc9e9c';
   ui.lineWidth = 1;
   ui.stroke();

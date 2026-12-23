@@ -325,6 +325,107 @@ assert.ok(data.every(Number.isFinite));
 console.log('Passed brushing, press, directional recoil, follow-through, cursor and flinch tests.');
 
 
+// A double beat has a fixed time separation even as the rate changes.
+openRose();
+e.rose_sound(...player, 1);
+const voices = () => Array.from({ length: state[49] }, (_, i) => state[160 + i * 4]);
+for (const excited of [0, 1]) {
+  state[49] = 0;
+  data[5] = excited;
+  state[27] = data[3] = 0.999;
+  advance(1, 10);
+  assert.deepEqual(voices(), [1]);
+  assert.equal(data[26], 0);
+  assert.equal(state[288], 0);
+  assert.equal(state[34], excited ? 102 : 59);
+  advance(2, 10);
+  assert.ok(state[33] - state[84] > 9 && data[31] === 0);
+  advance(5, 10);
+  assert.ok(data[31] > 0.99);
+  advance(15, 10);
+  assert.ok(state[33] - state[103] > 4 && state[33] - state[84] < 3);
+  advance(18, 10);
+  assert.equal(data[31], 0);
+  assert.deepEqual(voices(), [1]);
+}
+data[27] = 22;
+data[5] = 0;
+advance(12, 50);
+assert.ok(state[34] < 55);
+input(2, 400, 250);
+advance(4);
+assert.ok(spring(17).some((v) => v > 0), 'Approach curl');
+input(2, 520, 250);
+advance(1);
+assert.ok(state[323] > 0, 'Brush mark');
+input(5);
+advance(25);
+assert.ok(state[323] === 0 && state[34] === 59, 'Brush faded, rose awake');
+
+openRose();
+input(1, 400, 250);
+const held = 32 + 24 * state[12];
+input(2, 480, 310, 100);
+state[49] = 0;
+advance(1);
+assert.ok(voices().includes(13) && state[288] < 0);
+assert.ok(state[42] > 0.5 && state[42] < 1 && state[43] > 0 && state[44] > 0);
+const firstPull = Math.hypot(data[held + 15], data[held + 16]);
+input(2, 560, 370, 200);
+advance(1);
+const nextPull = Math.hypot(data[held + 15], data[held + 16]);
+assert.ok(nextPull > firstPull && nextPull < 115 && nextPull < firstPull * 2);
+input(4);
+advance(1);
+assert.equal(data[29] + state[42] + data[8], 0, 'Cancel releases tension without plucking');
+
+openRose();
+const particles = () => Array.from({ length: 160 }, (_, i) => 238000 + i * 8)
+  .filter((a) => state[a + 1] > 0);
+input(1, 800, 250);
+state[49] = 0;
+input(3, 800, 250);
+assert.ok(state[288] > 0 && voices().includes(0));
+assert.ok(particles().some((a) => state[a + 6] < 0), 'Mist');
+advance(18);
+assert.ok(particles().some((a) => state[a + 6] === 0), 'Secondary breakup');
+assert.ok(particles().some((a) => state[a + 6] > 0), 'Adhesion to visible petal');
+input(10);
+advance(36, 50);
+assert.equal(particles().length, 0, 'All mist and drips expire');
+state[49] = 0;
+advance(78, 50);
+const pitches = voices().flatMap((v, i) => v === 6 ? [state[161 + i * 4]] : []);
+assert.deepEqual(pitches, [4, 7]);
+for (const [part, voice] of [[33, 12], [39, 11]]) {
+  openRose();
+  let hit = false;
+  for (let k = 0; k < 224 * 180; k++) {
+    const cell = base + k * stride;
+    if (data[cell] < -950 || data[cell + 4] !== part) continue;
+    const x = state[5] + ((k % 224) + 0.5) * state[3];
+    const y = state[6] + (Math.floor(k / 224) + 0.5) * state[4];
+    input(1, x, y);
+    state[49] = 0;
+    input(3, x, y);
+    assert.deepEqual(voices(), [voice, 9, 10]);
+    hit = true;
+    break;
+  }
+  assert.ok(hit, 'Missing leaf or thorn target');
+}
+start(0, 1);
+const stillTrace = state.slice(64, 126);
+const stillTime = data[0];
+state[49] = 0;
+advance(25, 50);
+assert.deepEqual(voices(), [1], 'Sound keeps time with reduced motion');
+assert.deepEqual(state.slice(64, 126), stillTrace);
+assert.equal(data[0], stillTime);
+assert.equal(data[31], 0);
+e.rose_sound(...player, 0);
+console.log('Passed heartbeat, rest, curl, brush marks, elastic drag, stereo, droplets and melody.');
+
 start(0, 0);
 e.rose_sound(...player, 1);
 assert.equal(state[49], 2);
@@ -336,7 +437,7 @@ e.rose_frame(...world, ...player, 16, 250);
 assert.ok(state[50] >= drops);
 assert.ok(state.every(Number.isFinite));
 for (const rate of [44100, 48000, 192000]) {
-  for (let voice = 0; voice <= 10; voice++) {
+  for (let voice = 0; voice <= 13; voice++) {
     const length = e.rose_pcm(...pcm, voice, 5, rate);
     const samples = new Float32Array(e.memory.buffer, pcm[0], length);
     assert.ok(length > 0 && length <= pcm[1]);

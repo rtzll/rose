@@ -1,6 +1,6 @@
 # Rose benchmarks
 
-This compares the [previous release](https://github.com/rtzll/rose/tree/92cba40) with the interactive build that adds brushing, press feedback, recoil, elastic regrowth and delayed hover labels. Both run the same 224 × 180 character grid with 216 droplets per petal.
+This compares the [previous release](https://github.com/rtzll/rose/tree/bfa26ec) with the build that synchronizes the heartbeat, adds elastic pulls and lets drops land on nearby petals. Both use a 224 × 180 character grid and start each burst with 216 droplets.
 
 ## Frame time
 
@@ -8,35 +8,42 @@ Mean milliseconds per frame, with the 95th percentile in parentheses. Lower is f
 
 | Browser | Scene | Frames | Previous | Current |
 | --- | --- | ---: | ---: | ---: |
-| Chromium | Full bloom | 180 | 7.14 (7.40) | 7.09 (7.50) |
-| Chromium | Single pluck | 120 | 7.67 (8.20) | 7.89 (8.30) |
-| Chromium | Brush | 144 | 7.24 (7.70) | 7.17 (7.60) |
-| Chromium | Seven plucks | 180 | 11.54 (14.30) | 11.41 (14.10) |
-| WebKit | Full bloom | 360 | 7.61 (9.00) | 7.50 (9.00) |
-| WebKit | Single pluck | 240 | 8.69 (11.00) | 8.71 (11.00) |
-| WebKit | Brush | 288 | 9.16 (10.00) | 9.01 (9.00) |
-| WebKit | Seven plucks | 360 | 11.34 (13.00) | 11.53 (14.00) |
+| Chromium | Full bloom | 180 | 6.92 (7.20) | 6.87 (7.10) |
+| Chromium | Single pluck | 120 | 7.56 (7.90) | 7.65 (8.20) |
+| Chromium | Brush | 144 | 6.99 (7.30) | 6.97 (7.20) |
+| Chromium | Pull | 120 | 7.21 (7.50) | 7.19 (7.50) |
+| Chromium | Seven plucks | 180 | 11.15 (13.70) | 11.15 (13.90) |
+| WebKit | Full bloom | 180 | 7.89 (9.00) | 7.77 (10.00) |
+| WebKit | Single pluck | 120 | 8.72 (10.00) | 8.95 (11.00) |
+| WebKit | Brush | 144 | 9.38 (10.00) | 9.58 (10.00) |
+| WebKit | Pull | 120 | 9.09 (10.00) | 9.43 (12.00) |
+| WebKit | Seven plucks | 180 | 11.98 (15.00) | 11.51 (13.00) |
 
 The [benchmark](../scripts/bench.mjs) advances a fixed clock, times each frame and reads a pixel from the glow canvas to flush deferred work. Drawing and simulation are included. Display presentation, CSS composition and audio are excluded. The readback itself can affect timings.
 
 - **Full bloom** measures the open rose after warmup.
 - **Single pluck** measures the first second after releasing a petal.
 - **Brush** sweeps the pointer across the flower for 72 frames.
+- **Pull** holds one petal and moves the pointer 82 pixels right and 36 pixels up, then back, over 60 frames. Cancelling the gesture keeps the petal attached.
 - **Seven plucks** triggers the Space action every eight frames, then watches the overlapping bursts through frame 90. The test verifies that seven petals are missing.
 
-The table uses two Chromium rounds and four WebKit rounds, alternating build order. Tested on an Apple M1 Pro at 1200 × 880, device scale 1, seed `B10D`, using headless Chromium 161.0.8219.4 and WebKit 27.2. Treat small differences as run-to-run variation.
+The table uses two rounds in each browser, alternating build order. Tested on an Apple M1 Pro at 1200 × 880, device scale 1, seed `B10D`, using headless Chromium 161.0.8219.4 and WebKit 27.2. Treat small differences as run-to-run variation.
 
-An initial two-round WebKit pass showed slower brushing (mean 10.47 to 12.19 ms, median 8 ms for both). The longer repeat above did not reproduce that slowdown. Its brushing median was 7 ms for both builds.
+The pull took about the same time in Chromium. WebKit averaged 0.34 ms more per frame during the pull, with an 8 ms median for both builds. Seven rapid plucks were the most expensive scene in both browsers.
+
+## Heartbeat timing
+
+In a 60 Hz Chromium replay, the two trace peaks landed 17 and 217 ms after the heartbeat command. The corresponding audio sample peaks were at 22 and 224 ms. The bloom reached maximum contraction around 83 ms. Comparing frames with and without the light wave, the first visible cells brightened after 50–67 ms and the number of affected cells peaked after 167–183 ms. This measures the generated samples and frames, excluding physical audio and display latency.
 
 ## Download size
 
 | Bytes | Previous | Current |
 | --- | ---: | ---: |
-| Compiled Wasm | 51,447 | 53,950 |
-| Complete HTML on disk | 46,184 | 46,465 |
-| HTML with Zstandard | 29,309 | 29,624 |
-| HTML with gzip | 28,691 | 28,832 |
-| HTML with Brotli | 26,700 | 26,874 |
+| Compiled Wasm | 53,950 | 63,679 |
+| Complete HTML on disk | 46,465 | 51,582 |
+| HTML with Zstandard | 29,624 | 32,955 |
+| HTML with gzip | 28,832 | 32,592 |
+| HTML with Brotli | 26,874 | 30,582 |
 
 [The size script](../scripts/size.mjs) compresses complete production pages with Node 26.15.1’s default settings. These are local response body sizes, excluding HTTP headers. Cloudflare’s settings may produce slightly different numbers. Social cards and demo files are separate from the player.
 
@@ -44,9 +51,9 @@ The production build uses Zopfli to gzip the Wasm before Base64 encoding. The br
 
 ## Interaction checks
 
-[Module tests](../test.mjs) check that lifting starts immediately, the label waits 180 ms, reaches half opacity at 230 ms and finishes at 280 ms. Moving to a different part restarts the delay. Pressing or leaving hides the label immediately. Reduced motion skips the fade, flinch and recoil.
+[Module tests](../test.mjs) check that lifting starts immediately, the label waits 180 ms, reaches half opacity at 230 ms and finishes at 280 ms. Moving to a different part restarts the delay. Pressing or leaving hides the label immediately. They also check both heartbeat peaks at 59 and 102 BPM, elastic drag, stereo placement, droplet breakup, adhesion, regrowth notes and the separate leaf and thorn sounds. Reduced motion keeps the trace still while the audio clock runs.
 
-The [demo recorder](../scripts/demo.mjs) checks each click against the visible part, verifies that rapid plucks trigger a flinch and waits for the replacement label on petal 31. It uses the same player and clock for the visuals and generated sound.
+The [demo recorder](../scripts/demo.mjs) checks the pull on petal 28 and verifies that the next seven petals burst from stationary clicks. It also checks the fold after rapid plucks, the replacement label on petal 31 and stereo separation in the rendered audio.
 
 ## Reproduce
 
@@ -54,15 +61,15 @@ Follow the [README](../README.md#test) to install the test dependencies. From a 
 
 ```sh
 previous=$(mktemp -d)
-git archive 92cba40 | tar -x -C "$previous"
-(cd "$previous" && node pack.mjs --production)
+git archive bfa26ec | tar -x -C "$previous"
+(cd "$previous" && bun install --frozen-lockfile && node pack.mjs --production)
 node pack.mjs --production
 old="$previous/dist/index.html"
 node scripts/size.mjs "$old" dist/index.html
 ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/chromium" node scripts/bench.mjs "$old" dist/index.html
-ENGINE=webkit ROUNDS=4 INTERACTIONS=1 SHOTS="$previous/webkit" node scripts/bench.mjs "$old" dist/index.html
+ENGINE=webkit ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/webkit" node scripts/bench.mjs "$old" dist/index.html
 ```
 
 Set `LIVE=1` instead of `INTERACTIONS` and `SHOTS` to measure animation callback intervals without readback. Omit the HTML paths to time only the current build.
 
-[Earlier benchmarks](https://github.com/rtzll/rose/blob/92cba40/docs/benchmark.md) cover the first public release, startup time, the switch from Canvas glyphs to the Blood framebuffer and the original audio comparison.
+[Earlier benchmarks](https://github.com/rtzll/rose/blob/bfa26ec/docs/benchmark.md) cover the first round of interaction feedback, recoil and hover timing.

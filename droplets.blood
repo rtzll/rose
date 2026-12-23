@@ -1,0 +1,114 @@
+namespace rose
+
+// Pool after the sprite list. Each record holds age, lifetime, position,
+// velocity, surface (negative for mist, zero for spray) and size in cells.
+priv const BEADS: u64 = 238000
+priv fn bead(mut s: [f32], life: f32, x: f32, y: f32, vx: f32, vy: f32, surface: f32, size: f32) {
+    let a = BEADS+s[56].to_u64()*8
+    s[a] = 0.0
+    s[a+1] = life
+    s[a+2] = x
+    s[a+3] = y
+    s[a+4] = vx
+    s[a+5] = vy
+    s[a+6] = surface
+    s[a+7] = size
+    s[56] = ((s[56].to_u64()+1)%160).to_f32()
+}
+
+priv fn mist(mut s: [f32], x: f32, y: f32) {
+    for i in 0..22 {
+        let angle = grain(mut s)*PI*2.0
+        let v = grain(mut s)*18.0+4.0
+        let life = 0.82+grain(mut s)*0.84
+        let size = 1.0+grain(mut s)*1.6
+        bead(mut s,life,x,y,angle.cos()*v,angle.sin()*v-3.0,-1.0,size)
+    }
+}
+
+priv fn surface_at(g: [f32], x: f32, y: f32) -> f32 {
+    let col = (x+0.5).floor().to_i32()
+    let row = (y+0.5).floor().to_i32()
+    if col < 0 || col >= COLS || row < 0 || row >= ROWS { return 0.0 }
+    let at = BASE+(row*COLS+col).to_u64()*STRIDE
+    if g[at] < -950.0 || g[at+4] <= 0.0 || g[at+4] > 30.0 { return 0.0 }
+    g[at+4]
+}
+
+// Test a subset of the large jet heads once each, after the new surface
+// has been rasterized. A catch turns the head into a bead on that petal.
+// Otherwise two smaller drops inherit its momentum and separate.
+priv fn breakup(mut g: [f32], mut s: [f32], dt: f32) {
+    for id: u64 in 1..=30 {
+        let age = g[slot(id)]
+        if age < 0.09 || age > 0.36 { continue }
+        for j: u64 in 0..8 {
+            let at = spray_start(id)+j*3*9*6
+            let hit = 0.10+0.14*(g[at+4]-1.5)
+            if age < hit || age-dt >= hit || g[at+5] <= age { continue }
+            let x = 112.0+g[at]/DX
+            let y = 172.0-g[at+1]/DY
+            let surface = surface_at(g,x,y)
+            g[at+5] = age
+            if surface > 0.0 && j%2 == 0 {
+                let a = slot(surface.to_u64())
+                let slide: f32 = if grain(mut s) < 0.38 { 1.0 } else { 0.0 }
+                bead(mut s,1.42,x-(g[1]+g[a+20]+g[a+15])/DX,y+(g[a+21]+g[a+16])/DY,0.0,slide,surface,1.9)
+            } else {
+                let vx = g[at+2]/DX
+                let vy = -g[at+3]/DY
+                bead(mut s,0.47,x,y,0.73*vx+0.16*vy,0.73*vy-0.16*vx,0.0,1.26)
+                bead(mut s,0.32,x,y,0.48*vx-0.21*vy,0.48*vy+0.21*vx,0.0,0.94)
+            }
+        }
+    }
+}
+
+priv fn draw_beads(g: [f32], mut s: [f32], dt: f32) {
+    for i: u64 in 0..160 {
+        let a = BEADS+i*8
+        if s[a+1] <= 0.0 { continue }
+        s[a] += dt
+        let t = s[a]
+        let rem = 1.0-t/s[a+1]
+        if rem <= 0.0 {
+            s[a+1] = 0.0
+            continue
+        }
+        let surface = s[a+6]
+        let x = s[a+2]
+        let y = s[a+3]
+        let alpha = smooth(rem*1.6)
+        let size = s[3]*s[a+7]
+        let glyph: f32 = 16.0
+        if surface > 0.0 {
+            let b = slot(surface.to_u64())
+            x += (g[1]+g[b+20]+g[b+15])/DX
+            y -= (g[b+21]+g[b+16])/DY
+            let run = sq(high(0.0,t-0.31))*7.0*s[a+5]
+            y += run
+            if g[b] >= 0.0 || surface_at(g,x,y) != surface {
+                s[a+1] = 0.0
+                continue
+            }
+            for k in 1..=3 {
+                let d = k.to_f32()*0.72
+                if d > run || surface_at(g,x,y-d) != surface { break }
+                sprite(mut s,16.0,83.0,alpha*(0.66-0.18*d),s[5]+x*s[3],s[6]+(y-d)*s[4],s[3],s[4])
+            }
+            glyph = 17.0
+        } else if surface < 0.0 {
+            let drift = (1.0-(-2.2*t).exp())*0.72
+            x += s[a+4]*drift
+            y += s[a+5]*drift-2.0*t
+            alpha *= 0.32*smooth(t*4.0)
+            glyph = 4.0
+        } else {
+            x += s[a+4]*t
+            y += s[a+5]*t+84.0*t*t
+            size *= 0.6+0.4*rem
+        }
+        sprite(mut s,glyph,if surface > 0.0 { 125.0 } else { 88.0 },alpha,
+            s[5]+(x+0.5)*s[3]-size*0.5,s[6]+(y+0.5)*s[4]-size*0.5,size,size)
+    }
+}

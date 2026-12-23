@@ -125,6 +125,7 @@ pub fn paint(mut g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
 priv const SPRITES: u64 = 1792
 priv fn sprite(mut s: [f32], glyph: f32, line: f32, alpha: f32, x: f32, y: f32, w: f32, h: f32) {
     let i = SPRITES + 7*s[50].to_u64()
+    if i+6 >= BEADS { return }
     s[i] = glyph*8.0
     s[i+1] = line*10.0
     s[i+2] = alpha
@@ -172,7 +173,10 @@ priv fn gauss(t: f32, center: f32, r: f32) -> f32 { (-sq(t-center)/r).exp() }
 
 priv fn overlay(g: [f32], mut s: [f32], dt: f32) {
     s[50] = 0.0
-    if s[24] == 0.0 && g[8] > 0.0 { draw_spray(g,mut s) }
+    if s[24] == 0.0 && g[8] > 0.0 {
+        draw_beads(g,mut s,dt)
+        draw_spray(g,mut s)
+    }
     let w = s[3]
     let h = s[4]
     for k: u64 in 1..=160 {
@@ -193,12 +197,15 @@ priv fn overlay(g: [f32], mut s: [f32], dt: f32) {
     }
     s[32] = if s[0] < 850.0 { 19.0 } else { 29.0 }
     s[33] = if s[0] < 850.0 { 33.0 } else { 39.0 }
-    s[34] = (59.6 + g[5]*43.2).floor()
+    s[34] = (g[28]*60.0 + 0.5).floor()
+    // Two fixed deflections, timed to the attacks in the heartbeat buffer.
+    let gain: f32 = if s[24] == 0.0 { 0.8 } else { 0.0 }
+    let lub = 0.2+gain*gauss(g[26],0.022,0.004)
+    let dub = 0.2+gain*gauss(g[26],0.224,0.004)
     for i: u64 in 0..62 {
-        let phase = g[3]+1.0-i.to_f32()/62.0
-        let t = phase-phase.floor()
-        s[64+i] = s[33]+3.0*gauss(t,0.37,0.001)-10.0*gauss(t,0.42,0.001)
-                       +6.0*gauss(t,0.47,0.001)-2.5*gauss(t,0.64,0.004)
+        let x = i.to_f32()
+        s[64+i] = s[33]+lub*(3.0*gauss(x,17.0,3.8)-11.0*gauss(x,20.0,3.0)+6.0*gauss(x,23.0,4.0))
+                       +dub*(2.0*gauss(x,35.0,5.0)-5.0*gauss(x,39.0,9.0))
     }
     // Cursor tension follows a short press even if it ended between two frames.
     let radius: f32 = if s[9] > 0.0 { 10.0 } else { 4.0 }

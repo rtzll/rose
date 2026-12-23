@@ -3,7 +3,7 @@ namespace rose
 // World 20..25: reduced motion, held part, repeated plucks, closure, trailing sway, press.
 // Each attached part has a spring in its local image plane (20..23: x, y, vx, vy).
 // A sweep samples the actual visible petals along the pointer's path.
-priv fn brush(mut g: [f32], s: [f32], x: f32, y: f32) {
+priv fn brush(mut g: [f32], mut s: [f32], x: f32, y: f32) {
     if s[7] < 0.0 || s[24] != 0.0 { return }
     let dx = (x-s[7])/s[3]
     let dy = (y-s[8])/s[4]
@@ -14,6 +14,7 @@ priv fn brush(mut g: [f32], s: [f32], x: f32, y: f32) {
         let t = i.to_f32()/n
         let col = ((s[7]-s[5])/s[3]+dx*t).floor().to_i32()
         let row = ((s[8]-s[6])/s[4]+dy*t).floor().to_i32()
+        imprint(g,mut s,col,row)
         nudge(mut g,col,row,dx*5.0/n,-dy*5.0/n)
     }
 }
@@ -43,5 +44,72 @@ priv fn impact(mut g: [f32], id: i32, col: i32, row: i32, vx: f32) {
         let x = angle.cos()
         let y = angle.sin()
         nudge(mut g,col+(x*19.0).to_i32(),row-(y*15.0).to_i32(),x*96.0,y*96.0)
+    }
+}
+
+// Phase sets the next onset. Seconds since that onset drive both visual
+// envelopes, so tempo changes never stretch the 205 ms between heart sounds.
+// Header 26..31 = beat age, idle time, Hz, tension, breath and contraction.
+priv fn heartbeat_step(mut g: [f32], dt: f32) {
+    g[27] = low(24.0,g[27]+dt)
+    // Smooth waking too, so a pointer move cannot jump the stem sideways.
+    g[1016] += (smooth((g[27]-12.0)/9.0)-g[1016])*low(1.0,dt*10.0)
+    g[28] = 0.985 + g[5]*0.72 - 0.095*g[1016]
+    g[3] += dt*g[28]
+    g[26] += dt
+    if g[3] >= 1.0 {
+        g[3] -= 1.0
+        g[26] = 0.0
+    }
+}
+
+// Sample the last visible surface just ahead of contact. The tip draws
+// in a little as the pointer approaches, then lifts on direct contact.
+priv fn approach(mut g: [f32], s: [f32]) {
+    if s[7] < 0.0 || s[10] != 0.0 || g[27] > 2.0 { return }
+    for i in 0..12 {
+        let angle = i.to_f32()*(PI/6.0)
+        let col = ((s[7]-s[5])/s[3]+angle.cos()*9.0).floor().to_i32()
+        let row = ((s[8]-s[6])/s[4]+angle.sin()*7.0).floor().to_i32()
+        if col < 0 || col >= COLS || row < 0 || row >= ROWS { continue }
+        let k = BASE+(row*COLS+col).to_u64()*STRIDE
+        let id = g[k+4]
+        if g[k] > -950.0 && id >= 1.0 && id <= 30.0 && id != s[HIT] {
+            g[slot(id.to_u64())+18] = 1.0
+        }
+    }
+}
+
+// Twenty-four short-lived marks in lattice coordinates. Clip each mark to
+// its original petal so a pluck immediately clears its brush trail.
+priv fn imprint(g: [f32], mut s: [f32], col: i32, row: i32) {
+    if col < 0 || col >= COLS || row < 0 || row >= ROWS { return }
+    let at = BASE+(row*COLS+col).to_u64()*STRIDE
+    if g[at] < -950.0 || g[at+4] < 1.0 || g[at+4] > 30.0 { return }
+    let a = 320+s[55].to_u64()*4
+    s[a] = col.to_f32()
+    s[a+1] = row.to_f32()
+    s[a+2] = g[at+4]
+    s[a+3] = 1.0
+    s[55] = ((s[55].to_u64()+1)%24).to_f32()
+}
+
+priv fn traces(mut g: [f32], mut s: [f32], dt: f32) {
+    for k: u64 in 0..24 {
+        let a = 320+k*4
+        if s[a+3] <= 0.0 { continue }
+        s[a+3] = high(0.0,s[a+3]-dt*2.7)
+        for y: i32 in -1..=1 {
+            for x: i32 in -2..=2 {
+                let col = s[a].to_i32()+x
+                let row = s[a+1].to_i32()+y
+                if col < 0 || col >= COLS || row < 0 || row >= ROWS { continue }
+                let at = BASE+(row*COLS+col).to_u64()*STRIDE
+                if g[at] < -950.0 || g[at+4] != s[a+2] { continue }
+                let t = s[a+3]*(1.0-0.13*(x*x+y*y).to_f32())
+                g[at+3] = clamp(g[at+3]+0.066*t)
+                if g[at+6] < 0.26*t { g[at+1] = 5.0 }
+            }
+        }
     }
 }

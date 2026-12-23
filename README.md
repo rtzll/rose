@@ -1,24 +1,24 @@
 # Rose
 
-[![A red ASCII bud opens. The cursor plucks a thorn and a leaf, brushes across the bloom, then bursts eight petals. Petal 31 grows in place of petal 28.](docs/demo.gif)](docs/demo.mp4)
+[![A red ASCII rose opens. A thorn and leaf fall, petal 28 stretches and bursts, and seven quick clicks send droplets across the bloom. Petal 31 grows in its place.](docs/demo.gif)](docs/demo.mp4)
 
 **An ASCII rose with a heartbeat, grown in [Blood](https://blood-lang.org/) and compiled to WebAssembly.**
 
-Turn on sound. Brush across the bloom, then pluck a petal. It bursts into 216 droplets and the heartbeat quickens. Pluck a few more in quick succession and the rose folds inward. Give it a moment and it opens up again.
+[Play Rose](https://rose.christianrotzoll.com/) · [Watch with sound · 13 seconds](docs/demo.mp4) · [Run locally](#run-locally) · [Read the Blood source](rose.blood) · [Benchmarks](docs/benchmark.md)
 
-[Play Rose](https://rose.christianrotzoll.com/) · [Watch with sound · 12.5 seconds](docs/demo.mp4) · [Run locally](#run-locally) · [Read the Blood source](rose.blood) · [See the benchmarks](docs/benchmark.md)
+Press **S** and watch the bloom contract with the heartbeat. Pull a petal slowly until you hear the pitch rise, then let go. Click a few more and the rose folds inward. As the petals grow back, they play a little melody.
 
-Blood grows the petals in 3D, draws the flower pixel by pixel and synthesizes the sound as you play. A small JavaScript bridge connects the result to Canvas, Web Audio and browser events.
+Blood grows the petals in 3D, draws each character and synthesizes the sound as you play. A small JavaScript bridge connects the result to Canvas, Web Audio and browser events.
 
 ## Play
 
 | Gesture | What happens |
 | --- | --- |
-| Brush across the bloom | Petals bend with the cursor and spring back. |
+| Brush across the bloom | Nearby petals curl inward. A faint trail of characters fades behind the cursor. |
 | Hover | The part lifts immediately. Linger for 180 ms to see its number fade in. |
-| Press and hold | The cursor and the part underneath it compress until you let go. |
+| Press and drag | The cursor stretches in the direction of the pull. The petal resists and brightens near its base. |
 | Click or tap a petal | Burst it into a spray of red characters. Flick to steer the spray. |
-| Click or tap a leaf or thorn | Watch it tumble away. Flick to throw it farther. |
+| Click or tap a leaf or thorn | Hear a rustle or a snap as it falls. Flick to throw it farther. |
 | Scroll or pinch | Zoom in to see individual characters. Press **0** to reset the zoom. |
 | **S** | Toggle the heartbeat, petal splatter and chimes. Sound starts off. |
 | **R** | Watch the whole plant grow from the first shoot. |
@@ -56,21 +56,22 @@ This compiles for `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds th
 
 **From geometry to characters.** Blood projects each triangle onto a 224 × 180 grid. The closest surface wins each cell. Its direction, folds, edges and lighting determine the character and color. The renderer copies that character into the framebuffer only when the cell changes.
 
-**From click to splatter.** Each cell remembers which part you touched. A petal sends out 24 jets of nine droplets each. Some start at the click, others along the exposed surface. Gravity bends their paths and the fine mist slows faster than the larger drops.
+**From click to splatter.** Each cell remembers which part you touched. A petal sends 216 droplets out in 24 jets from the point of contact and along its exposed surface. Larger drops can split in flight or cling to nearby petals and trickle down.
 
 **From pluck to recoil.** The point of contact and the direction of your flick steer the stem. Leaves trail behind it, and nearby petals spring away from the gap. A replacement grows just past full size before settling into place.
 
-**From pulse to sound.** The pulse trace and heartbeat share a clock. Plucking speeds it up. Blood generates the two beats, the chimes and the short wet splatter as audio samples. The browser adds an echo to the heartbeat and chimes while the splatter stays dry.
+**From pulse to sound.** One clock drives the heartbeat, the two spikes on the trace and a small contraction that sends red light across the bloom. Plucking quickens the beat. Leave the rose alone and it settles into a slower rhythm. Only the chimes echo.
 
 ### Inside the player
 
 | File | Work it does |
 | --- | --- |
 | [rose.blood](rose.blood) | Grows the meshes, resolves visibility, simulates droplets and assigns new numbers. |
-| [motion.blood](motion.blood) | Samples the petals along a brush stroke and directs the recoil after a pluck. |
+| [motion.blood](motion.blood) | Keeps the beat and handles recoil, proximity and brush marks. |
+| [droplets.blood](droplets.blood) | Splits droplets, catches them on petals and draws the mist and drips. |
 | [player.blood](player.blood) | Picks the visible part under the pointer, times the hover labels and handles flicks, pinch zoom and the animation clock. |
 | [pixels.blood](pixels.blood) | Builds a bitmap typeface and its nine palettes, updates changed tiles in a 1792 × 1800 RGBA buffer and computes the pulse trace and particle trails. |
-| [sound.blood](sound.blood) | Schedules notes and synthesizes the heartbeat, chimes and splatter as mono PCM samples. |
+| [sound.blood](sound.blood) | Synthesizes the heartbeat, material sounds and chimes, and chooses stereo positions and regrowth notes. |
 | [garden.js](garden.js) | Connects browser events to WebAssembly, presents the framebuffer and overlays in Canvas, and plays cached samples through Web Audio with a feedback delay. |
 
 The browser handles text smoothing and compositing, including the soft glow. The Wasm module runs without host imports. You can generate the flower, individual pixels and audio samples directly in Node.js.
@@ -89,13 +90,13 @@ bun run test:browser
 
 ## Benchmark
 
-The full player fits in **about 30 KB** with Zstandard compression. [See frame times for brushing and rapid plucks](docs/benchmark.md).
+The full player is **about 33 KB** with Zstandard compression. [See frame times, heartbeat timing and download sizes](docs/benchmark.md).
 
 ## Capture the artwork
 
 After building the page and installing Chromium, run `bun run cards` to redraw the [Open Graph](public/og.png) and [X](public/og-x.png) images. The cards use the browser's local Baskerville and Menlo fonts with system fallbacks. Rebuild the page to copy them into `dist/`.
 
-Run `bun run demo` with FFmpeg on PATH to render [the MP4](docs/demo.mp4) and its [GIF preview](docs/demo.gif). The recording starts from the same bud as the live page. It uses the player’s own hover timing, heartbeat, splatter and chimes. Larger labels and a small ring on release make each click easier to follow.
+Run `bun run demo` with FFmpeg on PATH to render [the MP4](docs/demo.mp4) and its [GIF preview](docs/demo.gif). The recorder drives the live player frame by frame and renders its stereo audio on the same clock. Larger labels and a small ring mark each release.
 
 ## Cloudflare
 

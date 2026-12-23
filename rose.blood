@@ -83,7 +83,10 @@ priv fn triangle(mut grid: [f32], a: Point, b: Point, c: Point, ink: Ink) {
             let glint = smooth((grain - 0.93) * 16.0)
             let petal = ink.kind >= 2
             let value = light * (0.84 + 0.24 * grain + 0.14 * streak)
-                       + 0.13 * rim + glint * 0.10 + 0.024 * wave + ink.lift * (0.25 + 0.23 * rim)
+                       + 0.13 * rim + glint * 0.10 + 0.037 * wave + ink.lift * (0.25 + 0.23 * rim)
+            if ink.id == grid[21] && grid[29] > 0.0 {
+                value += 0.29*grid[29]*smooth(1.0-u*1.65)*(0.55+0.45*streak)
+            }
             let g: f32 = if mag(tx) > mag(ty) * 2.2 { 3.0 } else if mag(ty) > mag(tx) * 1.85 { 0.0 }
                          else if tx * ty > 0.0 { 1.0 } else { 2.0 }
             if petal && (u > 0.71 + 0.19 * v || value > 0.69 || grain < 0.14) {
@@ -112,11 +115,13 @@ priv fn quad(mut grid: [f32], a: Point, b: Point, c: Point, d: Point, ink: Ink) 
 
 // Organs 1..30 are petals, 31..35 are leaves, 36..40 are thorns. Each has a 24-float record.
 // 0 age since release (-1 means attached), 1 hover, 2 seed, 3..5 anchor,
-// 6..9 offsets and velocities, 10..14 frozen pose, 15..16 grab deformation.
+// 6..9 offsets and velocities, 10..13 frozen pose, 14 local flinch, 15..16 grab deformation.
+// 17..18 petal curl and target (or frozen grab for falling leaves and thorns),
+// 19 serial, 20..23 displacement and velocity. World 1016 holds the rest blend.
 priv const N: u64 = 40
 priv fn slot(id: u64) -> u64 { 32 + 24 * id }
 priv struct Pose {
-    id: f32, seed: f32, time: f32, wind: f32, angle: f32, pulse: f32
+    id: f32, seed: f32, time: f32, wind: f32, angle: f32
     lift: f32, scale: f32, age: f32, ax: f32, ay: f32, az: f32
     dx: f32, dy: f32, roll: f32, tilt: f32, bend: f32, stretch_x: f32, stretch_y: f32
 }
@@ -139,7 +144,6 @@ priv fn pose(g: [f32], id: u64) -> Pose {
         time: if flying { g[a+10] } else { g[0] }
         wind: if flying { g[a+11] } else { g[1] }
         angle: if flying { g[a+12] } else { g[2] }
-        pulse: if flying { -5.0 } else { g[3] }
         lift: if flying { g[a+13] * clamp(1.0 - t) } else { g[a+1] }
         scale, age: if flying { t } else { -1.0 }
         ax: g[a+3], ay: g[a+4], az: g[a+5]
@@ -179,10 +183,11 @@ priv fn petal(mut g: [f32], h: Pose) {
     let q = (h.id - 1.0) / 29.0
     let b = smooth((h.time - 1.55 - 0.34 * q) / 1.8)
     if b < 0.005 || h.scale < 0.005 { return }
-    let size = b * h.scale
+    let a = slot(h.id.to_u64())
+    let size = b * h.scale * (1.0 + g[30] - g[31]*(0.006 + 0.003*q))
     let open = smooth((h.time - 2.6 - 0.8 * (1.0-q) - 0.37 * h.seed) / 2.27)
     // A flinch folds outer petals in more than the tight center.
-    open *= 1.0 - g[23]*(0.045+0.087*q)
+    open *= 1.0 - g[a+14]*(0.045+0.087*q) - 0.021*g[a+17]
     let phase = h.seed * 6.283
     let angle = h.angle + 2.399963 * h.id + 0.14 * phase.sin()
     let inner = 1.0 - q
@@ -190,7 +195,7 @@ priv fn petal(mut g: [f32], h: Pose) {
     let radius = (21.0 + q * (406.0 + q * 7.0)) * (0.94 + h.seed * 0.12)
     let tall = mix(298.0 + 46.0 * q, 374.0 - 92.0 * sq(q), open) + 23.0 * phase.sin()
     let origin = 773.0
-    let ink = Ink { id: h.id, kind: 2, pulse: h.pulse * 2.7 - 1.05 - q * 0.35, lift: h.lift + 0.34 * (1.0 - h.scale) }
+    let ink = Ink { id: h.id, kind: 2, pulse: if g[20] == 0.0 { (g[26]-0.055)*9.4-q*0.28 } else { -5.0 }, lift: h.lift + 0.34 * (1.0 - h.scale) }
     // The lip varies across the petal but is shared by all 24 rows.
     let lip = [0.0f32; 33]
     for j: u64 in 0..=32 {
@@ -328,6 +333,7 @@ pub fn export_init(mut g: [f32], seed: u32, start: f32) {
 priv fn init(mut g: [f32], seed: u32, start: f32) {
     for elem in mut g { elem = 0.0 }
     g[0] = start
+    g[26] = 1.0
     g[4] = noise(seed) * 6.28
     // Visible serials change on replacement. Mesh slots stay fixed for picking.
     g[13] = 30.0 // petals
@@ -424,8 +430,8 @@ priv fn pluck(mut g: [f32], id: i32, col: i32, row: i32, depth: f32, u: f32, vx:
     g[a+4] = y
     g[a+5] = depth
     g[10] = 1.0
-    g[11] = col.to_f32()
-    g[12] = row.to_f32()
+    g[11] = 112.0 + x/DX
+    g[12] = 172.0 - y/DY
     g[a+6] = 0.0
     g[a+7] = 0.0
     let left = if id > 35 { id % 2 == 0 } else { x < 0.0 }
@@ -435,9 +441,14 @@ priv fn pluck(mut g: [f32], id: i32, col: i32, row: i32, depth: f32, u: f32, vx:
     g[a+11] = g[1]
     g[a+12] = g[2]
     g[a+13] = g[a+1]
-    g[a+17] = g[a+15]
-    g[a+18] = g[a+16]
-    if id <= 30 { burst(mut g, id.to_u64(), vx, vy) }
+    if id <= 30 {
+        g[a+17] = 0.0
+        g[a+18] = 0.0
+        burst(mut g, id.to_u64(), vx, vy)
+    } else {
+        g[a+17] = g[a+15]
+        g[a+18] = g[a+16]
+    }
     g[5] = low(1.0, g[5] + 0.54)
     impact(mut g,id,col,row,vx)
     1
@@ -458,10 +469,14 @@ priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
     let close = smooth((g[22]-1.15)/1.75)
     g[23] += (close-g[23])*dt*(if close > g[23] { 10.0 } else { 3.4 })
     if g[21] == 0.0 { g[25] = 0.0 } else { g[25] += (1.0-g[25])*low(1.0,dt*17.0) }
-    g[3] += dt * (0.985 + g[5] * 0.72)
-    if g[3] >= 1.0 { g[3] -= 1.0 }
-    g[1] = 6.0 * (g[0] * 0.72).sin() + g[7] + dx * 0.18
-    g[2] = g[4] + 0.018 * (g[0]*0.64).sin()
+    heartbeat_step(mut g,dt)
+    let wake = 1.0-0.44*g[1016]
+    if g[20] == 0.0 {
+        g[30] = wake*0.004*(g[0]*0.89).sin()
+        g[31] = wake*smooth((g[26]-0.024)/0.046)*(1.0-smooth((g[26]-0.07)/0.32))
+    }
+    g[1] = wake * 6.0 * (g[0] * 0.72).sin() + g[7] + dx * 0.18
+    g[2] = g[4] + wake * 0.018 * (g[0]*0.64).sin()
     g[8] = 0.0
     g[9] = 0.0
     for k: u64 in 0..(COLS * ROWS).to_u64() { g[BASE+k*STRIDE] = -999.0 }
@@ -470,6 +485,10 @@ priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
         let a = slot(id)
         // Damped motion is local to the petal. Leaves lag the stem at their tips.
         if id <= 30 {
+            let speed = if g[23] > g[a+14] { 17.0 } else { 4.0+10.0*g[a+2] }
+            g[a+14] += (g[23]-g[a+14])*low(1.0,dt*speed)
+            g[a+17] += (g[a+18]-g[a+17])*low(1.0,dt*10.0)
+            g[a+18] = 0.0
             for axis: u64 in (a+20)..(a+22) {
                 let v = (g[axis+2]-dt*360.0*g[axis])/(1.0+dt*19.0)
                 g[axis+2] = v
@@ -486,8 +505,14 @@ priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
                 g[serial] += 1.0
                 g[a+19] = g[serial]
             }
-            if g[a] >= 5.25 { g[a] = -1.0 }
-            else if g[a] < 3.1 {
+            if g[a] >= 5.25 {
+                g[a] = -1.0
+                // Five steps around the spiral put the next fold beside this one.
+                if id <= 30 && g[20] == 0.0 {
+                    let neighbor = slot(if id <= 25 { id+5 } else { id-5 })
+                    if g[neighbor] < 0.0 { g[neighbor+23] += 46.0 }
+                }
+            } else if g[a] < 3.1 {
                 g[8] += 1.0
                 let t = g[a]
                 if id <= 30 {
@@ -511,7 +536,8 @@ priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
     }
     // A pressure wave passes through neighboring tissue after release.
     g[10] = high(0.0, g[10] - dt * 1.24)
-    if g[10] > 0.0 {
+    if g[10] > 0.0 && g[20] == 0.0 {
+        let flash = smooth((g[10]-0.84)/0.16)
         let radius = (1.0 - g[10]) * 110.0
         for k: u64 in 0..(COLS * ROWS).to_u64() {
             let at = BASE+k*STRIDE
@@ -519,7 +545,7 @@ priv fn step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
             let x = (k % 224).to_f32() - g[11]
             let y = ((k / 224).to_f32() - g[12]) * 1.275
             let wave = smooth(1.0 - mag((x*x+y*y).sqrt() - radius) / 8.0)
-            g[at+3] = clamp(g[at+3] + 0.13 * wave * g[10])
+            g[at+3] = clamp(g[at+3] + 0.13 * wave * g[10] + 0.31*flash*smooth(1.0-(x*x+y*y)/196.0))
         }
     }
 }

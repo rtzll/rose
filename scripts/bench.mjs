@@ -103,12 +103,24 @@ try {
           });
           input(5);
           for (let i = 0; i < 16; i++) advance((clock += 50));
+          // Follow the same diagonal as the demo and ease back without plucking.
+          input(1, 800, 250, clock);
+          const held = s[12];
+          if (!held || held > 30) throw Error('Missed pull target');
+          const pull = run(60, (i) => {
+            const t = 0.5 - 0.5 * Math.cos((i + 1) * Math.PI / 30);
+            input(2, 800 + 82 * t, 250 - 36 * t, clock);
+          });
+          if (s[12] !== held || !s[10]) throw Error('Lost petal during pull');
+          input(4);
+          input(5);
+          for (let i = 0; i < 16; i++) advance((clock += 50));
           // Space picks the closest visible petal to the center when the pointer is away.
           const rapid = run(90, (i) => {
             if (i < 56 && i % 8 === 0) input(10);
           });
           if (grid[8] !== 7) throw Error('Expected seven simultaneous bursts');
-          return { brush, rapid };
+          return { brush, pull, rapid };
         });
         Object.assign(samples, extra);
       }

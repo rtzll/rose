@@ -6,10 +6,10 @@ namespace rose
 // 7..11 pointer x/y, hover, drag flag, initial pinch distance
 // 12..18 hit (id, column, row, depth, u), last hit-test x/y
 // 19..23 drag origin, filtered velocity and last move time in ms
-// 24..31 reduced motion, running, settled, previous beat, busy count,
+// 24..31 reduced motion, running, settled, previous beat, melody index,
 //         last brush sound, seed, spark random state
 // 32..47 overlay, 48..49 sound enable and queue length, 50..55 timing/effects
-// 64..125 pulse, 160..287 audio commands, 288.. spare, 512.. sparks
+// 64..125 pulse, 160..287 audio commands, 288..319 pan, 320..415 marks, 512.. sparks
 priv const HIT: u64 = 12
 priv const SPARKS: u64 = 512
 
@@ -107,7 +107,11 @@ priv fn release_hit(mut g: [f32], mut s: [f32], speed_x: f32, speed_y: f32) {
     let vx = low(250.0,high(-250.0,speed_x*DX/s[3]))
     let vy = low(155.0,high(-210.0,-speed_y*DY/s[4]))
     if pluck(mut g,id.to_i32(),s[13].to_i32(),s[14].to_i32(),s[15],s[16],vx,vy) == 0 { return }
-    if s[24] == 0.0 && id > 30 { scatter(mut s,id,vx) }
+    if s[24] == 0.0 {
+        if id > 30 { scatter(mut s,id,vx) }
+        else { mist(mut s,g[11],g[12]) }
+    }
+    s[45] = pan(s,g[11])
     pluck_sound(mut s,id,g[slot(id)+19])
 }
 
@@ -115,6 +119,8 @@ priv fn release_hit(mut g: [f32], mut s: [f32], speed_x: f32, speed_y: f32) {
 // reset zoom and keyboard pluck. The browser only tracks pointer IDs.
 @export("rose_input")
 pub fn input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, touch: i32) {
+    g[27] = 0.0
+    if event == 1 { s[46] = 0.0 }
     // Clear the dwell even if press or leave falls between animation frames.
     if event == 1 || event == 5 || event == 6 { s[40] = 0.0 }
     if event == 1 {
@@ -129,7 +135,7 @@ pub fn input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, t
         s[22] = 0.0
         s[23] = now
     } else if event == 2 {
-        if s[10] == 0.0 && touch == 0 { brush(mut g,s,x,y) }
+        if s[10] == 0.0 && touch == 0 { brush(mut g,mut s,x,y) }
         if s[10] != 0.0 {
             let dt = high(8.0,now-s[23])
             s[21] = 0.44*s[21] + 560.0*(x-s[7])/dt
@@ -221,6 +227,7 @@ pub fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
     if s[9] != s[HIT] {
         s[26] = 0.0
         if hover > 0 && now-s[29] > 175.0 {
+            s[45] = pan(s,s[13])
             note(mut s,4,4+hover.to_u32()%6,0.0)
             s[29] = now
         }
@@ -236,23 +243,44 @@ pub fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
     s[39] = if label == 0.0 || elapsed < 180.0 { 0.0 }
             else if s[24] != 0.0 { 1.0 } else { smooth((elapsed-180.0)/100.0) }
     s[9] = s[HIT]
-    let dx = if drag { low(115.0,high(-115.0,(s[7]-s[19])*DX/s[3])) } else { 0.0 }
-    let dy = if drag { low(115.0,high(-115.0,(s[20]-s[8])*DY/s[4])) } else { 0.0 }
+    // Saturate the length of the pull, keeping its direction even on diagonals.
+    let dx = if drag { (s[7]-s[19])*DX/s[3] } else { 0.0 }
+    let dy = if drag { (s[20]-s[8])*DY/s[4] } else { 0.0 }
+    let d2 = dx*dx+dy*dy
+    let spring = 115.0/(115.0*115.0+d2).sqrt()
+    let tension = d2.sqrt()*spring/115.0
+    s[42] = if s[24] == 0.0 { tension } else { 0.0 }
+    s[43] = dx
+    s[44] = -dy
+    g[29] = s[42]
+    let level = (tension*5.0).floor()
+    if level > s[46] && now >= s[47] {
+        s[45] = pan(s,s[13])
+        sound(mut s,13,0,0.0,0.78+level*0.13)
+        s[46] = level
+        s[47] = now+82.0
+    }
     let old = g[0]
     let simulate = s[25] != 0.0 || drag || g[8]+g[9] > 0.0 || s[26] == 0.0 || hover != 0 || g[5] > 0.005
     if s[24] != 0.0 && hover == 0 && !drag {
         for id: u64 in 1..=N { g[slot(id)+1] = 0.0 }
     }
     g[21] = if drag && s[24] == 0.0 { s[HIT] } else { 0.0 }
-    step(mut g,if simulate { dt } else { 0.0 },hover,dx,dy)
+    if s[24] == 0.0 { approach(mut g,s) }
+    if g[9] > 0.0 && s[48] != 0.0 { returns(g,mut s,dt) }
+    if !simulate && s[48] != 0.0 { heartbeat_step(mut g,dt) }
+    step(mut g,if simulate { dt } else { 0.0 },hover,dx*spring,dy*spring)
+    if s[24] == 0.0 {
+        traces(mut g,mut s,dt)
+        if g[8] > 0.0 { breakup(mut g,mut s,dt) }
+    }
     if g[3] < s[27] { note(mut s,1,0,0.0) }
     s[27] = g[3]
     let marks = [1.65f32,2.6,3.3,4.1,4.8,5.5]
     for mark in marks {
         if old < mark && g[0] >= mark { note(mut s,5,(mark*1.52+0.5).to_u32(),0.0) }
     }
-    if g[8]+g[9] < s[28] { note(mut s,6,7,0.0) }
-    s[28] = g[8]+g[9]
+    if g[8]+g[9] == 0.0 { s[28] = 0.0 }
     if s[24] != 0.0 && g[0] >= 6.3 { s[25] = 0.0 }
     s[26] = 1.0
     overlay(g,mut s,g[0]-old)
