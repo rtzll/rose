@@ -83,7 +83,11 @@ pub fn atlas(mut pixels: [u32]) {
 
 // One 8 × 10 tile per cell. Skip transparent cells that stayed transparent.
 @export("rose_paint")
-pub fn paint(g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
+pub fn paint(mut g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
+    let left: u64 = 224
+    let right: u64 = 0
+    let top: u64 = 180
+    let bottom: u64 = 0
     for k: u64 in 0..40320 {
         let at = BASE + k * STRIDE
         let tile = if g[at] < -950.0 { 0u32 } else {
@@ -91,7 +95,13 @@ pub fn paint(g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
         }
         if tile == cache[k] { continue }
         cache[k] = tile
-        let base = k / 224 * 17920 + k % 224 * 8
+        let col = k % 224
+        let row = k / 224
+        if col < left { left = col }
+        if col >= right { right = col+1 }
+        if row < top { top = row }
+        bottom = row+1
+        let base = row * 17920 + col * 8
         for line: u64 in 0..10 {
             let dst = base + line * 1792
             if tile == 0 {
@@ -102,6 +112,11 @@ pub fn paint(g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
             }
         }
     }
+    // Pixel bounds for Canvas. Width zero means the framebuffer did not change.
+    g[16] = (left*8).to_f32()
+    g[17] = (top*10).to_f32()
+    g[18] = if right == 0 { 0.0 } else { ((right-left)*8).to_f32() }
+    g[19] = if bottom == 0 { 0.0 } else { ((bottom-top)*10).to_f32() }
 }
 
 // Seven floats per sprite, after 160 spark records. At most 24*(13+8*4+1)

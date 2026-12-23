@@ -215,8 +215,20 @@ e.rose_atlas(...atlas);
 render();
 const bloom = pixels.slice();
 assert.ok(bloom.some((v) => v >>> 24));
+// A repeat paint needs no upload. Shrinking back to a bud must also erase
+// the previous bloom, including tiles outside the new silhouette.
+render();
+assert.equal(data[18], 0);
 start(1, 0);
 render();
+const [left, top, width, height] = data.slice(16, 20);
+assert.ok(width > 0 && height > 0 && left + width <= 1792 && top + height <= 1800);
+const canvas = bloom.slice();
+for (let row = top; row < top + height; row++) {
+  const offset = row * 1792 + left;
+  canvas.set(pixels.subarray(offset, offset + width), offset);
+}
+assert.deepEqual(canvas, pixels);
 assert.ok(tiles.some(Boolean));
 assert.ok(pixels.filter(Boolean).length < bloom.filter(Boolean).length);
 start(0, 1);

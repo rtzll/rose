@@ -1,14 +1,14 @@
 # Rose
 
+[![A thorn and a leaf tumble off a red ASCII rose. One petal bursts, then seven more in quick succession. The pulse hits 102 BPM and petal 31 grows in place of petal 28.](docs/demo.gif)](docs/demo.mp4)
+
 **An ASCII rose with a heartbeat, grown in [Blood](https://blood-lang.org/) and compiled to WebAssembly.**
 
 Turn on sound and pluck a petal. It bursts into 216 droplets and the heartbeat quickens. Watch the gap for a few seconds. A new petal grows there with a number of its own.
 
-[![A thorn and a leaf tumble off a red ASCII rose. One petal bursts, then seven more in quick succession. The pulse hits 102 BPM and petal 31 grows in place of petal 28.](docs/demo.gif)](docs/demo.mp4)
-
 [Play Rose](https://rose.christianrotzoll.com/) · [Watch with sound · 10 seconds](docs/demo.mp4) · [Run locally](#run-locally) · [Read the Blood source](rose.blood) · [See the benchmarks](docs/benchmark.md)
 
-Blood grows the petals in 3D, draws the flower pixel by pixel and synthesizes the sound as you play. The browser runs it all from one self-contained HTML file. The JavaScript bridge handles browser events, Canvas presentation and Web Audio playback.
+Blood grows the petals in 3D, draws the flower pixel by pixel and synthesizes the sound as you play. A small JavaScript bridge connects the result to Canvas, Web Audio and browser events.
 
 ## Play
 
@@ -25,7 +25,7 @@ Blood grows the petals in 3D, draws the flower pixel by pixel and synthesizes th
 
 The default seed is `B10D`. Append `?seed=FF35` to the URL to try another. A new plant starts with 30 petals, five leaves and five thorns. Each part grows back after a few seconds with the next number in its own sequence. In the demo, petal 28 gives way to petal 31.
 
-Rose opens as a bud. With reduced motion enabled it opens in full bloom and skips the spray. The pulse is simulated. The app runs locally in the browser and uses no sensors or network services.
+Rose opens as a bud. With reduced motion enabled it opens in full bloom and skips the spray. The heartbeat is simulated locally without sensors.
 
 ## Run locally
 
@@ -35,7 +35,7 @@ The [compiled WebAssembly module](rose.wasm) is included. With Node.js installed
 node pack.mjs
 ```
 
-Open `dist/index.html` in a browser. The file embeds the program and character set, so you can also copy it elsewhere and open it offline.
+Open `dist/index.html` directly for offline play. For browsers without `DecompressionStream`, run `python3 -m http.server 8000 --directory dist` and open [localhost:8000](http://localhost:8000/) to load the separate Wasm file.
 
 ### Change the flower
 
@@ -84,9 +84,7 @@ bun run test:browser
 
 ## Benchmark
 
-The first version drew each visible character with a separate Canvas call. Moving the flower into a shared pixel buffer cut median full-bloom frame time from **23.8 to 7.1 ms in Chromium** and **15 to 8 ms in WebKit** on an M1 Pro. Those measurements include a Canvas readback. The standalone file grew from about 72 to 100 KB.
-
-After the browser setup above, run `bun run bench` to measure drawing time or `LIVE=1 bun run bench` to measure animation callback intervals. Set `ENGINE=webkit` to run either check in WebKit. See [measurements and methodology](docs/benchmark.md) for the comparison with the previous version.
+The full player downloads in **about 29 KB** with Zstandard compression. [See the size, frame times and visual comparisons](docs/benchmark.md).
 
 ## Capture the artwork
 
@@ -98,7 +96,7 @@ Run `bun run demo` with FFmpeg on PATH to render [the MP4](docs/demo.mp4) and it
 
 [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) watches `main`. On each push it runs `bun run test && bun run build:production`, then `bun run deploy` publishes `dist/` to [rose.christianrotzoll.com](https://rose.christianrotzoll.com/).
 
-The static build copies only the page, both preview images and third-party notices to `dist/`. The production origin defaults to `https://rose.christianrotzoll.com/`. For a fork, set `SITE_URL` when building, change the name and domain in [cloudflare.config.ts](cloudflare.config.ts), and update the live link above.
+The production origin defaults to `https://rose.christianrotzoll.com/`. For a fork, set `SITE_URL` when building, change the name and domain in [cloudflare.config.ts](cloudflare.config.ts), and update the live link above.
 
 Check the package locally without publishing it.
 

@@ -54,8 +54,10 @@ priv fn triangle(mut grid: [f32], a: Point, b: Point, c: Point, ink: Ink) {
     if mag(area) < 0.00001 { return }
     let left = high(0.0, low(a.x, low(b.x, c.x)).ceil()).to_i32()
     let right = low(223.0, high(a.x, high(b.x, c.x)).floor()).to_i32()
+    if left > right { return }
     let top = high(0.0, low(a.y, low(b.y, c.y)).ceil()).to_i32()
     let bottom = low(179.0, high(a.y, high(b.y, c.y)).floor()).to_i32()
+    if top > bottom { return }
     let inv = 1.0 / area
     let tx = if b.u != a.u { bx } else { cx }
     let ty = if b.u != a.u { by } else { cy }
@@ -182,33 +184,39 @@ priv fn petal(mut g: [f32], h: Pose) {
     let tall = mix(298.0 + 46.0 * q, 374.0 - 92.0 * sq(q), open) + 23.0 * phase.sin()
     let origin = 773.0
     let ink = Ink { id: h.id, kind: 2, pulse: h.pulse * 2.7 - 1.05 - q * 0.35, lift: h.lift + 0.34 * (1.0 - h.scale) }
+    // The lip varies across the petal but is shared by all 24 rows.
+    let lip = [0.0f32; 33]
+    for j: u64 in 0..=32 {
+        let v = j.to_f32() / 16.0 - 1.0
+        lip[j] = (v * 15.0 - phase + h.time * 0.28).sin()
+    }
     let prev = [point(0.0,0.0,0.0,0.0,0.0,0.0,0.0); 33]
     for i: i32 in 0..=23 {
         let u = i.to_f32() / 23.0
         let roll = sq(sq(u)) * u
         let span = arch * (0.31 + 0.71 * (PI * 0.79 * u).sin())
+        let radial = radius * (0.73 * (u * 1.55).sin() + 0.27 * roll)
+        let budR = (21.0 + q * 100.0) * (0.70 * (u * 2.65).sin() + u * 0.32)
+        let height = tall * (u * 1.46).sin() - 78.0 * sq(q) * roll * open
         let last = prev[0]
         for j: u64 in 0..=32 {
             let v = j.to_f32() / 16.0 - 1.0
             let a = angle + span * v + (0.10 + 1.15 * inner) * u
             let curl = (v * 5.2 + phase + 1.8 * u).sin()
             let fold = (v * 9.0 + phase - u * 2.2).sin()
-            let lip = (v * 15.0 - phase + h.time * 0.28).sin()
             let ridge = 0.78 + 0.22 * curl
-            let radial = radius * (0.73 * (u * 1.55).sin() + 0.27 * roll)
-            let budR = (21.0 + q * 100.0) * (0.70 * (u * 2.65).sin() + u * 0.32)
             let r = mix(budR, radial, open) * (1.0 - 0.17 * sq(v) + (0.18 + 0.19 * inner) * v + 0.047 * fold * u)
                   + (h.bend * 19.0 + 10.0 * curl) * roll
-            let vertical = tall * (u * 1.46).sin() - 78.0 * sq(q) * roll * open
-                         - (13.0 + q * 78.0) * sq(v) * u + ((6.0 + q*11.0) * curl + 6.0 * q * lip) * roll + h.bend * u * 27.0
-            let x = r * a.sin()
+            let vertical = height - (13.0 + q * 78.0) * sq(v) * u + ((6.0 + q*11.0) * curl + 6.0 * q * lip[j]) * roll + h.bend * u * 27.0
+            let sine = a.sin()
+            let x = r * sine
             let z = r * a.cos()
             let y = vertical * 0.565 - z * 0.825
             let depth = vertical * 0.825 + z * 0.565
             let px = h.wind + size * (x * 0.985 - 0.17 * y)
             let py = origin + size * (y * 0.985 + 0.17 * x)
             let edge = smooth((u - 0.806) * 5.2)
-            let shine = smooth(0.4 - 0.31 * a.sin() + 0.16 * fold + 0.15 * curl)
+            let shine = smooth(0.4 - 0.31 * sine + 0.16 * fold + 0.15 * curl)
             let light = 0.065 + 0.17 * u + 0.14 * shine + 0.06 * fold * u
                       + edge * (0.19 + 0.28 * ridge) + 0.04 * sq(v)
             let tint = 1.0 + edge * 1.8 + 0.63 * curl + shine

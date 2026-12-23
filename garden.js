@@ -66,7 +66,8 @@ function draw() {
     canvas.style.height = H * s[4] + 'px';
   }
   wasm.rose_paint(ptr, count, ...pixels);
-  ctx.putImageData(image, 0, 0);
+  // The painter includes both newly visible and erased tiles in the dirty rectangle.
+  if (grid[18]) ctx.putImageData(image, 0, 0, grid[16], grid[17], grid[18], grid[19]);
   glow.clearRect(0, 0, halo.width, halo.height);
   glow.imageSmoothingQuality = 'medium';
   glow.drawImage(plant, 0, 0, halo.width, halo.height);
@@ -157,8 +158,27 @@ function keydown(e) {
   }
 }
 
+async function moduleBytes() {
+  if (typeof DecompressionStream === 'function') {
+    try {
+      const packed = Uint8Array.fromBase64
+        ? Uint8Array.fromBase64(roseModule)
+        : Uint8Array.from(atob(roseModule), (c) => c.charCodeAt(0));
+      const stream = new Response(packed).body.pipeThrough(new DecompressionStream('gzip'));
+      return await new Response(stream).arrayBuffer();
+    } catch (error) {
+      // Some browsers expose streams but cannot decode gzip.
+      if (location.protocol === 'file:') throw error;
+    }
+  }
+  if (location.protocol === 'file:') throw Error('Open Rose over HTTP or use a browser with gzip support.');
+  const response = await fetch('rose.wasm');
+  if (!response.ok) throw Error('Could not load rose.wasm (' + response.status + ')');
+  return response.arrayBuffer();
+}
+
 async function boot() {
-  const bytes = Uint8Array.from(atob(roseModule), (c) => c.charCodeAt(0));
+  const bytes = await moduleBytes();
   wasm = (await WebAssembly.instantiate(bytes, {})).instance.exports;
   wasm.__wasm_call_ctors?.();
   plant.width = W * 8;

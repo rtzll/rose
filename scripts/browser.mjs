@@ -7,6 +7,36 @@ import { resolve } from 'node:path';
 const url = pathToFileURL(resolve('dist/index.html')).href;
 const errors = [];
 const site = new URL(process.env.SITE_URL || 'https://rose.christianrotzoll.com/').origin + '/';
+assert.deepEqual(readFileSync('dist/rose.wasm'), readFileSync('rose.wasm'));
+
+// Serve the actual build at a nested path without contacting a live site.
+async function checkLoader(browser, mode) {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  const requests = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript((mode) => {
+    if (mode === 'missing') window.DecompressionStream = undefined;
+    if (mode === 'unsupported') window.DecompressionStream = class {
+      constructor() { throw new TypeError('Unsupported compression format'); }
+    };
+  }, mode);
+  await page.route('**/*', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/demo/') return route.fulfill({ path: 'dist/index.html', contentType: 'text/html' });
+    if (path === '/demo/rose.wasm') {
+      requests.push(path);
+      return route.fulfill({ path: 'dist/rose.wasm', contentType: 'application/wasm' });
+    }
+    return route.abort();
+  });
+  await page.goto('https://rose.test/demo/?seed=FF35');
+  await page.waitForFunction(() => typeof grid !== 'undefined' && grid?.[0] >= 7);
+  assert.deepEqual(requests, mode === 'native' ? [] : ['/demo/rose.wasm']);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => grid[8] === 1);
+  await page.close();
+}
+
 for (const [file, height] of [
   ['og.png', 630],
   ['og-x.png', 600],
@@ -20,6 +50,8 @@ for (const [file, height] of [
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
+    for (const mode of ['native', 'missing', 'unsupported']) await checkLoader(browser, mode);
+    console.log(engine.name(), 'passed embedded and fallback Wasm loading.');
     const page = await browser.newPage({
       viewport: { width: 1200, height: 880 },
       reducedMotion: 'reduce',

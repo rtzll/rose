@@ -5,6 +5,7 @@ import {
   copyFileSync,
   existsSync,
 } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 
 const wasm = read('rose.wasm');
 const mod = new WebAssembly.Module(wasm);
@@ -13,7 +14,7 @@ const production = process.argv.includes('--production');
 const origin = production
   ? new URL(process.env.SITE_URL || 'https://rose.christianrotzoll.com/').origin + '/'
   : './';
-const js = 'const roseModule = "' + wasm.toString('base64') + '";';
+const js = 'const roseModule = "' + gzipSync(wasm, { level: 9 }).toString('base64') + '";';
 // Keep license notices with the single-file build when it travels offline.
 const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join('\n');
 const html = read('index.html', 'utf8')
@@ -25,6 +26,8 @@ const html = read('index.html', 'utf8')
   )
   .replaceAll('%SITE%', origin);
 mkdirSync('dist', { recursive: true });
+// Only browsers without native gzip decoding request this copy.
+write('dist/rose.wasm', wasm);
 for (const file of ['og.png', 'og-x.png', 'THIRD_PARTY_NOTICES.txt']) {
   if (!production && !existsSync('public/' + file)) continue;
   copyFileSync('public/' + file, 'dist/' + file);
