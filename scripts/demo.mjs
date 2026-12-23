@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const fps = 30,
-  seconds = 10;
+  intro = 2.5,
+  seconds = intro + 10;
 const dir = mkdtempSync(join(tmpdir(), 'rose-film-'));
 const ffmpeg = (...args) =>
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
@@ -13,7 +14,7 @@ mkdirSync('docs', { recursive: true });
 const { page, browser } = await capture(864, 1080, 1.25);
 try {
   await page.evaluate(
-    ({ fps, seconds }) => {
+    ({ fps, seconds, intro }) => {
       // Schedule the player's notes, splatter and heartbeat against the film clock.
       const offline = new OfflineAudioContext(1, 48000 * seconds, 48000);
       let time = 0;
@@ -41,18 +42,14 @@ try {
         }
         resume() {}
       };
-      // Begin in full bloom. Run the normal clock silently before recording.
-      previous = -3000;
-      for (let i = 1; i <= 80; i++) window.renderFrame(-3000 + i * 50);
+      // Start on the same living bud visitors see and grow at the normal rate.
+      previous = 0;
       toggle();
       document.querySelector('#sound').style.display = 'none';
       const paint = ui.fillText.bind(ui);
-      let settled = 0;
+      // Enlarge type for the recording, retaining the player's own hover fade.
       ui.fillText = (label, x, y) => {
-        // Keep the real pulse and part numbers legible on a phone. Suppress
-        // passing labels while the pointer is travelling between targets.
         const bpm = label.endsWith('BPM');
-        if (!bpm && settled < 3) return;
         ui.font = (bpm ? '18px' : '16px') + ' Menlo,monospace';
         paint(label, x, y);
       };
@@ -60,18 +57,20 @@ try {
       // Approach, arrive, press frame, part, and preferred point on its surface.
       // No pointer movement is sent between down and up, even during the burst.
       const marks = [
-        [2, 18, 29, 39, 472, 744],
-        [37, 51, 59, 33, 637, 681],
-        [69, 85, 95, 28, 664, 343],
-        [111, 118, 120, 23, 584, 210],
-        [124, 129, 131, 26, 451, 103],
-        [134, 139, 141, 29, 262, 146],
-        [144, 148, 150, 24, 178, 318],
-        [153, 157, 159, 27, 249, 475],
-        [162, 166, 168, 30, 365, 577],
-        [171, 175, 177, 25, 551, 481],
-        [181, 194, null, 0, 798, 518],
-        [248, 265, null, 28, 664, 343],
+        [2, 14, 28, 39, 472, 744],
+        [35, 46, 60, 33, 637, 681],
+        // Brush back across the bloom, then hover and hold the first petal.
+        [66, 78, null, 0, 211, 362],
+        [78, 91, 105, 28, 664, 343],
+        [116, 122, 124, 23, 584, 210],
+        [128, 133, 135, 26, 451, 103],
+        [138, 143, 145, 29, 262, 146],
+        [148, 152, 154, 24, 178, 318],
+        [157, 161, 163, 27, 249, 475],
+        [166, 170, 172, 30, 365, 577],
+        [175, 179, 181, 25, 551, 481],
+        [185, 198, null, 0, 798, 518],
+        [253, 270, null, 28, 664, 343],
       ];
       let x = 227,
         y = 846,
@@ -106,11 +105,13 @@ try {
           pointerId: 1,
           pointerType: 'mouse',
           button: 0,
-          timeStamp: 1000 + time * 1000,
+          timeStamp: time * 1000,
         });
       }
-      window.frame = (i) => {
-        time = i / fps;
+      window.frame = (frame) => {
+        time = frame / fps;
+        // Interaction marks are relative to the end of the opening shot.
+        const i = frame - intro * fps;
         for (const [start, arrive, press, id, tx, ty] of marks) {
           if (i === start) {
             from = [x, y];
@@ -123,30 +124,31 @@ try {
             const arc = Math.sin(Math.PI * t) * (arrive - start);
             x = from[0] + (to[0] - from[0]) * t + arc * 0.55;
             y = from[1] + (to[1] - from[1]) * t - arc * 1.3;
-            settled = 0;
             pointer('move');
           }
           if (press === null) continue;
           if (i === press) {
+            if ((id === 28 || id > 30) && (s[9] !== id || s[39] < 1))
+              throw Error('Label did not settle on ' + id);
             pointer('down');
             if (s[12] !== id) throw Error('Missed ' + id + ' at frame ' + i);
-            click = { x, y, frame: i };
+            click = { x, y };
           }
-          if (i === press + (id === 28 || id > 30 ? 3 : 2)) {
+          if (i === press + (id === 28 || id > 30 ? 5 : 2)) {
             if (x !== click.x || y !== click.y) throw Error('Unexpected drag');
             pointer('up');
+            click.frame = i;
             if (grid[32 + 24 * id] !== 0) throw Error('Missed release');
             clicks++;
-            settled = 0;
           }
         }
-        if (i === 290) input(5);
-        window.renderFrame(1000 + ((i + 1) * 1000) / fps);
-        settled++;
+        if (i === 294) input(5);
+        window.renderFrame(((frame + 1) * 1000) / fps);
         peak = Math.max(peak, s[34]);
-        if (i === 278 && (s[9] !== 28 || s[37] !== 31)) throw Error('Missing petal 31');
+        if (i === 180 && grid[23] < 0.5) throw Error('Missing rapid-pluck flinch');
+        if (i === 286 && (s[9] !== 28 || s[37] !== 31 || s[39] < 1)) throw Error('Missing petal 31');
         // A brief recording-only ring marks the stationary click.
-        if (click && i - click.frame < 9) {
+        if (click?.frame !== undefined && i - click.frame < 9) {
           const t = (i - click.frame) / 9;
           ui.save();
           ui.beginPath();
@@ -169,7 +171,7 @@ try {
         return btoa(result);
       };
     },
-    { fps, seconds },
+    { fps, seconds, intro },
   );
   for (let i = 0; i < fps * seconds; i++) {
     await page.evaluate((i) => window.frame(i), i);
@@ -202,7 +204,7 @@ try {
     '-pix_fmt',
     'yuv420p',
     '-af',
-    'volume=2,afade=t=out:st=9.55:d=0.45',
+    `volume=2,afade=t=out:st=${seconds - 0.45}:d=0.45`,
     '-c:a',
     'aac',
     '-b:a',

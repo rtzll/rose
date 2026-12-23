@@ -250,6 +250,80 @@ e.rose_frame(...world, ...player, 16, 200);
 assert.equal(data[8], 1);
 assert.equal(state[49], 0, 'Muted player queued sound');
 assert.equal(state[50], 0, 'Reduced motion emitted sprites');
+assert.equal(data[22], 0, 'Reduced motion must skip the flinch');
+assert.equal(data[6], 0, 'Reduced motion must skip recoil');
+
+// Keep the viewport, seed and clock fixed across gestures.
+const advance = (frames, ms = 1000 / 60) => {
+  for (let i = 0; i < frames; i++) e.rose_frame(...world, ...player, ms, i * ms);
+};
+const openRose = () => {
+  start(0, 0);
+  advance(96, 50);
+};
+const spring = (offset) => Array.from({ length: 30 }, (_, j) => data[32 + (j + 1) * 24 + offset]);
+// Sample the browser clock independently of the simulation's capped time step.
+openRose();
+const labelAt = (ms) => {
+  e.rose_frame(...world, ...player, 16, ms);
+  return state[39];
+};
+input(2, 800, 250);
+assert.equal(labelAt(1000), 0);
+const firstHit = state[9];
+assert.ok(firstHit && state[35] === 10, 'Hover responds before the label');
+assert.equal(labelAt(1179), 0);
+assert.equal(labelAt(1230), 0.5);
+assert.equal(labelAt(1280), 1);
+input(2, 400, 250);
+assert.equal(labelAt(1290), 0);
+assert.ok(state[9] && state[9] !== firstHit);
+assert.equal(labelAt(1570), 1);
+input(5);
+assert.equal(labelAt(1580), 0);
+input(2, 400, 250);
+assert.equal(labelAt(1590), 0);
+assert.equal(labelAt(1870), 1);
+input(1, 400, 250);
+assert.equal(labelAt(1880), 0);
+assert.equal(labelAt(2300), 0);
+
+openRose();
+input(2, 490, 250);
+input(2, 690, 250);
+advance(3);
+assert.ok(spring(20).some((x) => x > 0), 'A brush should bend the petals it crosses');
+assert.equal(data[8], 0);
+
+openRose();
+input(1, 800, 250);
+advance(6);
+assert.ok(data[21] && data[25] > 0.75 && state[35] < 7, 'Press feedback');
+input(3, 800, 250);
+advance(4);
+assert.ok(data[7] < 0 && data[24] > data[7], 'Right pluck and leaf lag');
+assert.ok(spring(20).some(Math.abs), 'Nearby petals spring away');
+assert.equal(data[23], 0, 'One pluck should not close the bloom');
+advance(24);
+assert.ok(Math.abs(state[53]) < 0.01, 'Cursor settles');
+
+openRose();
+input(1, 400, 250);
+input(3, 400, 250);
+advance(3);
+assert.ok(data[7] > 0, 'Left pluck');
+for (let i = 0; i < 5; i++) {
+  input(10);
+  advance(6);
+}
+assert.ok(data[23] > 0.5 && data[23] <= 1, 'Rapid clicks should fold the petals inward');
+assert.ok(Math.abs(data[2] - data[4]) < 0.02, 'Plucking should never rotate the bloom');
+advance(115, 50);
+assert.ok(data[23] < 0.001 && Math.abs(data[7]) < 0.1);
+assert.equal(data[8] + data[9], 0);
+assert.ok(data.every(Number.isFinite));
+console.log('Passed brushing, press, directional recoil, follow-through, cursor and flinch tests.');
+
 
 start(0, 0);
 e.rose_sound(...player, 1);

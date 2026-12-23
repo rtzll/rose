@@ -14,7 +14,12 @@ const production = process.argv.includes('--production');
 const origin = production
   ? new URL(process.env.SITE_URL || 'https://rose.christianrotzoll.com/').origin + '/'
   : './';
-const js = 'const roseModule = "' + gzipSync(wasm, { level: 9 }).toString('base64') + '";';
+// Spend a little more time packing the release. Both paths emit ordinary gzip,
+// so offline builds still work with just Node and the browser loader stays tiny.
+const packed = production
+  ? Buffer.from(await (await import('@gfx/zopfli')).gzipAsync(wasm, { numiterations: 5 }))
+  : gzipSync(wasm, { level: 9 });
+const js = 'const roseModule = "' + packed.toString('base64') + '";';
 // Keep license notices with the single-file build when it travels offline.
 const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join('\n');
 const html = read('index.html', 'utf8')

@@ -1,0 +1,47 @@
+namespace rose
+
+// World 20..25: reduced motion, held part, repeated plucks, closure, trailing sway, press.
+// Each attached part has a spring in its local image plane (20..23: x, y, vx, vy).
+// A sweep samples the actual visible petals along the pointer's path.
+priv fn brush(mut g: [f32], s: [f32], x: f32, y: f32) {
+    if s[7] < 0.0 || s[24] != 0.0 { return }
+    let dx = (x-s[7])/s[3]
+    let dy = (y-s[8])/s[4]
+    let length = (dx*dx+dy*dy).sqrt()
+    if length < 0.01 || length > 80.0 { return }
+    let n = (length/3.0).ceil()
+    for i in 1..=n.to_i32() {
+        let t = i.to_f32()/n
+        let col = ((s[7]-s[5])/s[3]+dx*t).floor().to_i32()
+        let row = ((s[8]-s[6])/s[4]+dy*t).floor().to_i32()
+        nudge(mut g,col,row,dx*5.0/n,-dy*5.0/n)
+    }
+}
+
+priv fn nudge(mut g: [f32], col: i32, row: i32, x: f32, y: f32) {
+    if col < 0 || col >= COLS || row < 0 || row >= ROWS { return }
+    let k = BASE+(row*COLS+col).to_u64()*STRIDE
+    let id = g[k+4]
+    if g[k] < -950.0 || id < 1.0 || id > 30.0 { return }
+    let a = slot(id.to_u64())
+    if g[a] >= 0.0 { return }
+    g[a+22] = high(-245.0,low(245.0,g[a+22]+x))
+    g[a+23] = high(-245.0,low(245.0,g[a+23]+y))
+}
+
+// Probe a ring around the gap while the last visible grid is still available.
+// The contact side and the flick steer the stem, never the head's angle.
+priv fn impact(mut g: [f32], id: i32, col: i32, row: i32, vx: f32) {
+    if g[20] != 0.0 { return }
+    let side = high(-1.0,low(1.0,(col-112).to_f32()/38.0))
+    let power: f32 = if id <= 30 { 1.0 } else if id <= 35 { 0.7 } else { 0.38 }
+    g[6] = low(118.0,high(-118.0,g[6] - power*(side*71.0+vx*0.19)))
+    if id > 30 { return }
+    g[22] = low(3.0,g[22]+1.0)
+    for i in 0..16 {
+        let angle = i.to_f32() * (PI/8.0)
+        let x = angle.cos()
+        let y = angle.sin()
+        nudge(mut g,col+(x*19.0).to_i32(),row-(y*15.0).to_i32(),x*96.0,y*96.0)
+    }
+}

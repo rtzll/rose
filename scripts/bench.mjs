@@ -46,10 +46,11 @@ try {
       await page.evaluate(() => {
         window.clock = performance.now() + 100;
         const surface = document.querySelector('#halo').getContext('2d');
-        window.run = (n) => {
+        window.run = (n, gesture) => {
           const times = [];
           for (let i = 0; i < n; i++) {
             const start = performance.now();
+            if (gesture) gesture(i);
             advance((clock += 1000 / 60));
             // Resolve deferred Canvas work before stopping the timer.
             surface.getImageData(223, 110, 1, 1);
@@ -75,7 +76,7 @@ try {
       await shot('bloom');
       const bloom = await test(90);
       await page.mouse.move(800, 250);
-      await test(12);
+      await test(19); // Include the 180 ms dwell and 100 ms fade in the screenshot.
       await shot('hover');
       await page.mouse.down();
       await page.mouse.move(828, 234, { steps: 3 });
@@ -91,10 +92,29 @@ try {
         for (let i = 0; i < 68; i++) advance((clock += 50));
       });
       await shot('regrowth');
-      const name = file;
-      if (!scores.has(name)) scores.set(name, { bloom: [], burst: [] });
-      scores.get(name).bloom.push(...bloom);
-      scores.get(name).burst.push(...burst);
+      const samples = { bloom, burst };
+      if (process.env.INTERACTIONS) {
+        const extra = await page.evaluate(() => {
+          // Finish regrowth before sweeping the pointer across the flower.
+          for (let i = 0; i < 32; i++) advance((clock += 50));
+          const brush = run(72, (i) => {
+            const phase = i * Math.PI / 24;
+            input(2, 600 - 232 * Math.cos(phase), 250 + 45 * Math.sin(phase), clock);
+          });
+          input(5);
+          for (let i = 0; i < 16; i++) advance((clock += 50));
+          // Space picks the closest visible petal to the center when the pointer is away.
+          const rapid = run(90, (i) => {
+            if (i < 56 && i % 8 === 0) input(10);
+          });
+          if (grid[8] !== 7) throw Error('Expected seven simultaneous bursts');
+          return { brush, rapid };
+        });
+        Object.assign(samples, extra);
+      }
+      if (!scores.has(file)) scores.set(file, {});
+      const totals = scores.get(file);
+      for (const [scene, times] of Object.entries(samples)) (totals[scene] ??= []).push(...times);
       await page.close();
       console.log('Round', cycle + 1, file);
     }

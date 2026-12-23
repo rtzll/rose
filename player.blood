@@ -115,17 +115,21 @@ priv fn release_hit(mut g: [f32], mut s: [f32], speed_x: f32, speed_y: f32) {
 // reset zoom and keyboard pluck. The browser only tracks pointer IDs.
 @export("rose_input")
 pub fn input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, touch: i32) {
+    // Clear the dwell even if press or leave falls between animation frames.
+    if event == 1 || event == 5 || event == 6 { s[40] = 0.0 }
     if event == 1 {
         s[7] = x
         s[8] = y
         if !locked(g,s) { pick(g,mut s,x,y,if touch != 0 { 3 } else { 1 }) }
         s[10] = if s[HIT] > 0.0 { 1.0 } else { 0.0 }
+        if s[10] > 0.0 && s[24] == 0.0 { s[53] = high(0.52,s[53]) }
         s[19] = x
         s[20] = y
         s[21] = 0.0
         s[22] = 0.0
         s[23] = now
     } else if event == 2 {
+        if s[10] == 0.0 && touch == 0 { brush(mut g,s,x,y) }
         if s[10] != 0.0 {
             let dt = high(8.0,now-s[23])
             s[21] = 0.44*s[21] + 560.0*(x-s[7])/dt
@@ -198,6 +202,7 @@ pub fn start(mut g: [f32], mut s: [f32], seed: u32, replay: i32, reduce: i32, en
     place(mut s,w,h)
     s[26] = 1.0
     init(mut g,seed,if replay != 0 { 0.0 } else if reduce != 0 { 7.0 } else { 2.45 })
+    g[20] = s[24]
     step(mut g,0.0,0,0.0,0.0)
     note(mut s,2,0,0.0)
     overlay(g,mut s,0.0)
@@ -220,6 +225,16 @@ pub fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
             s[29] = now
         }
     }
+    // Only the label waits. The cursor, lift and sound follow the hit immediately.
+    // 39 = opacity, 40 = eligible part, 41 = first frame over that part (ms).
+    let label = if drag { 0.0 } else { s[HIT] }
+    if label != s[40] {
+        s[40] = label
+        s[41] = now
+    }
+    let elapsed = now-s[41]
+    s[39] = if label == 0.0 || elapsed < 180.0 { 0.0 }
+            else if s[24] != 0.0 { 1.0 } else { smooth((elapsed-180.0)/100.0) }
     s[9] = s[HIT]
     let dx = if drag { low(115.0,high(-115.0,(s[7]-s[19])*DX/s[3])) } else { 0.0 }
     let dy = if drag { low(115.0,high(-115.0,(s[20]-s[8])*DY/s[4])) } else { 0.0 }
@@ -228,6 +243,7 @@ pub fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
     if s[24] != 0.0 && hover == 0 && !drag {
         for id: u64 in 1..=N { g[slot(id)+1] = 0.0 }
     }
+    g[21] = if drag && s[24] == 0.0 { s[HIT] } else { 0.0 }
     step(mut g,if simulate { dt } else { 0.0 },hover,dx,dy)
     if g[3] < s[27] { note(mut s,1,0,0.0) }
     s[27] = g[3]

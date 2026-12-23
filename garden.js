@@ -98,13 +98,15 @@ function draw() {
   if (!s[9]) return;
   ui.fillStyle = '#fff5ed';
   ui.fillRect(x - 1, y - 1, 2, 2);
-  if (s[10]) return;
+  if (!s[39]) return;
+  ui.globalAlpha = s[39];
   ui.shadowColor = '#080000';
   ui.shadowBlur = 6;
   ui.textAlign = s[38] < 0 ? 'right' : 'left';
   const label = ['PETAL', 'LEAF', 'THORN'][s[36]] + ' ' + String(s[37]).padStart(2, '0');
   ui.fillText(label, x + s[38], y - 14);
   ui.shadowBlur = 0;
+  ui.globalAlpha = 1;
 }
 
 function resize() {
