@@ -96,6 +96,8 @@ Run `bun run demo` with FFmpeg on PATH to render [the MP4](docs/demo.mp4) and it
 
 ## Cloudflare
 
+[Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) watches `main`. On each push it runs `bun run test && bun run build:production`, then `bun run deploy` publishes `dist/` to [rose.christianrotzoll.com](https://rose.christianrotzoll.com/).
+
 The static build copies only the page, both preview images and third-party notices to `dist/`. The production origin defaults to `https://rose.christianrotzoll.com/`. For a fork, set `SITE_URL` when building, change the name and domain in [cloudflare.config.ts](cloudflare.config.ts), and update the live link above.
 
 Check the package locally without publishing it.
