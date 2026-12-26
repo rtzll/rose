@@ -24,6 +24,7 @@ const js = 'const roseModule = "' + packed.toString('base64') + '";';
 const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join('\n');
 const html = read('index.html', 'utf8')
   .replace('<html lang="en">', () => '<html lang="en">\n<!--\n' + notices + '\n-->')
+  .replace('%ICON%', read('public/favicon.svg', 'base64'))
   .replace('<script src="module.js"></script>', () => '<script>' + js + '</script>')
   .replace(
     '<script src="garden.js"></script>',
