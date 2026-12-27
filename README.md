@@ -41,9 +41,10 @@ Open `dist/index.html` directly for offline play. For browsers without `Decompre
 
 ### Change the flower
 
-Edit the Blood sources below, then run the following from the project directory with [Blood](https://github.com/anomalyco/blood) 0.0.19, LLVM and LLD 22 on your PATH.
+Edit the Blood sources below, then run the following from the project directory with [Blood](https://github.com/anomalyco/blood) 0.0.25, LLVM and LLD 22 on your PATH.
 
 ```sh
+blood test
 ./build.sh
 node test.mjs
 ```
@@ -66,6 +67,8 @@ This compiles for `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds th
 
 | File | Work it does |
 | --- | --- |
+| [layout.blood](layout.blood) | Shared buffer offsets, grid constants, math helpers and domain enums. |
+| [ffi.blood](ffi.blood) | Freestanding WebAssembly exports with slice-length guards. |
 | [rose.blood](rose.blood) | Grows the meshes, resolves visibility, simulates droplets and assigns new numbers. |
 | [motion.blood](motion.blood) | Keeps the beat and handles recoil, proximity and brush marks. |
 | [droplets.blood](droplets.blood) | Splits droplets, catches them on petals and draws the mist and drips. |
@@ -79,6 +82,14 @@ The browser handles text smoothing and compositing, including the soft glow. The
 ## Test
 
 ```sh
+blood pkg fetch
+blood check
+blood lint --dead
+blood test
+blood test --guard
+```
+
+```sh
 bun install --frozen-lockfile
 bun run test
 bun run build:production
@@ -86,11 +97,11 @@ bunx playwright install --only-shell chromium webkit
 bun run test:browser
 ```
 
-[Module tests](test.mjs) check growth, picking, droplet origins, simultaneous bursts, falling leaves and thorns, regrowth, numbering, framebuffer redraws, pinch zoom and PCM output at three sample rates. [Browser tests](scripts/browser.mjs) check the built page, audio, touch input and social cards. The [GitHub Actions workflow](.github/workflows/test.yml) runs these checks without publishing.
+Native Blood tests ([rose_tests.blood](rose_tests.blood), [sound_tests.blood](sound_tests.blood), [pixels_tests.blood](pixels_tests.blood) and [player_tests.blood](player_tests.blood)) verify math/RNG properties, grid determinism, dirty-rect rendering, PCM bounds, stateful interaction invariants with `verify`, and zero-allocation hot paths with `@budget(max_heap_allocs: 0)`. [Module tests](test.mjs) check the compiled WebAssembly ABI, growth, picking, droplet origins, simultaneous bursts, falling leaves and thorns, regrowth, numbering, framebuffer redraws, pinch zoom and PCM output at three sample rates. [Browser tests](scripts/browser.mjs) check the built page, audio, touch input and social cards. The [GitHub Actions workflow](.github/workflows/test.yml) runs all Blood and browser checks without publishing.
 
 ## Benchmark
 
-The full player is **about 33 KB** with Zstandard compression. [See frame times, heartbeat timing and download sizes](docs/benchmark.md).
+The full player is **about 32 KB** with Zstandard compression. [See frame times, heartbeat timing and download sizes](docs/benchmark.md).
 
 ## Capture the artwork
 
