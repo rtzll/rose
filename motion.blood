@@ -1,81 +1,89 @@
 namespace rose
 
-// World 20..25: reduced motion, held part, repeated plucks, closure, trailing sway, press.
-// Each attached part has a spring in its local image plane (20..23: x, y, vx, vy).
+// Each attached part has a spring in its local image plane (ORG_SPRING_X..VY).
 // A sweep samples the actual visible petals along the pointer's path.
 priv fn brush(mut g: [f32], mut s: [f32], x: f32, y: f32) {
-    if s[7] < 0.0 || s[24] != 0.0 { return }
-    let dx = (x-s[7])/s[3]
-    let dy = (y-s[8])/s[4]
-    let length = (dx*dx+dy*dy).sqrt()
+    if s[P_PTR_X] < 0.0 || s[P_REDUCED] != 0.0 || s[P_CELL_W] <= 0.0 || s[P_ROW_H] <= 0.0 { return }
+    let dx = (x - s[P_PTR_X]) / s[P_CELL_W]
+    let dy = (y - s[P_PTR_Y]) / s[P_ROW_H]
+    let length = (dx * dx + dy * dy).sqrt()
     if length < 0.01 || length > 80.0 { return }
-    let n = (length/3.0).ceil()
+    let n = (length / 3.0).ceil()
     for i in 1..=n.to_i32() {
-        let t = i.to_f32()/n
-        let col = ((s[7]-s[5])/s[3]+dx*t).floor().to_i32()
-        let row = ((s[8]-s[6])/s[4]+dy*t).floor().to_i32()
-        imprint(g,mut s,col,row)
-        nudge(mut g,col,row,dx*5.0/n,-dy*5.0/n)
+        let t = i.to_f32() / n
+        let col = ((s[P_PTR_X] - s[P_LEFT]) / s[P_CELL_W] + dx * t).floor().to_i32()
+        let row = ((s[P_PTR_Y] - s[P_TOP]) / s[P_ROW_H] + dy * t).floor().to_i32()
+        imprint(g, mut s, col, row)
+        nudge(mut g, col, row, dx * 5.0 / n, -dy * 5.0 / n)
     }
 }
 
 priv fn nudge(mut g: [f32], col: i32, row: i32, x: f32, y: f32) {
     if col < 0 || col >= COLS || row < 0 || row >= ROWS { return }
-    let k = BASE+(row*COLS+col).to_u64()*STRIDE
-    let id = g[k+4]
-    if g[k] < -950.0 || id < 1.0 || id > 30.0 { return }
+    let k = cell_at(col, row)
+    let id = g[k + CELL_ORGAN]
+    if g[k + CELL_DEPTH] < VISIBLE_DEPTH || id < 1.0 || id > 30.0 { return }
     let a = slot(id.to_u64())
-    if g[a] >= 0.0 { return }
-    g[a+22] = high(-245.0,low(245.0,g[a+22]+x))
-    g[a+23] = high(-245.0,low(245.0,g[a+23]+y))
+    if g[a + ORG_AGE] >= 0.0 { return }
+    g[a + ORG_SPRING_VX] = high(-245.0, low(245.0, g[a + ORG_SPRING_VX] + x))
+    g[a + ORG_SPRING_VY] = high(-245.0, low(245.0, g[a + ORG_SPRING_VY] + y))
 }
 
 // Probe a ring around the gap while the last visible grid is still available.
 // The contact side and the flick steer the stem, never the head's angle.
 priv fn impact(mut g: [f32], id: i32, col: i32, row: i32, vx: f32) {
-    if g[20] != 0.0 { return }
-    let side = high(-1.0,low(1.0,(col-112).to_f32()/38.0))
-    let power: f32 = if id <= 30 { 1.0 } else if id <= 35 { 0.7 } else { 0.38 }
-    g[6] = low(118.0,high(-118.0,g[6] - power*(side*71.0+vx*0.19)))
-    if id > 30 { return }
-    g[22] = low(3.0,g[22]+1.0)
+    if g[W_REDUCED] != 0.0 { return }
+    let side = high(-1.0, low(1.0, (col - 112).to_f32() / 38.0))
+    let kind = organ_kind(id.to_u64())
+    let power: f32 = match kind {
+        .Petal => 1.0
+        .Leaf => 0.7
+        .Thorn => 0.38
+    }
+    g[W_SWAY_VEL] = low(118.0, high(-118.0, g[W_SWAY_VEL] - power * (side * 71.0 + vx * 0.19)))
+    match kind {
+        .Petal => {}
+        .Leaf | .Thorn => return
+    }
+    g[W_FLINCH] = low(3.0, g[W_FLINCH] + 1.0)
     for i in 0..16 {
-        let angle = i.to_f32() * (PI/8.0)
+        let angle = i.to_f32() * (std.f32.PI / 8.0)
         let x = angle.cos()
         let y = angle.sin()
-        nudge(mut g,col+(x*19.0).to_i32(),row-(y*15.0).to_i32(),x*96.0,y*96.0)
+        nudge(mut g, col + (x * 19.0).to_i32(), row - (y * 15.0).to_i32(), x * 96.0, y * 96.0)
     }
 }
 
 // Phase sets the next onset. Seconds since that onset drive both visual
 // envelopes, so tempo changes never stretch the 205 ms between heart sounds.
-// Header 26..31 = beat age, idle time, Hz, tension, breath and contraction.
 priv fn heartbeat_step(mut g: [f32], dt: f32) {
-    g[27] = low(24.0,g[27]+dt)
+    g[W_IDLE] = low(24.0, g[W_IDLE] + dt)
     // Smooth waking too, so a pointer move cannot jump the stem sideways.
-    g[1016] += (smooth((g[27]-12.0)/9.0)-g[1016])*low(1.0,dt*10.0)
-    g[28] = 0.985 + g[5]*0.72 - 0.095*g[1016]
-    g[3] += dt*g[28]
-    g[26] += dt
-    if g[3] >= 1.0 {
-        g[3] -= 1.0
-        g[26] = 0.0
+    g[W_REST] += (smooth((g[W_IDLE] - 12.0) / 9.0) - g[W_REST]) * low(1.0, dt * 10.0)
+    g[W_BPM_HZ] = 0.985 + g[W_AROUSAL] * 0.72 - 0.095 * g[W_REST]
+    g[W_BEAT_PHASE] += dt * g[W_BPM_HZ]
+    g[W_BEAT_AGE] += dt
+    if g[W_BEAT_PHASE] >= 1.0 {
+        g[W_BEAT_PHASE] -= 1.0
+        g[W_BEAT_AGE] = 0.0
     }
 }
 
 // Sample the last visible surface just ahead of contact. The tip draws
 // in a little as the pointer approaches, then lifts on direct contact.
 priv fn approach(mut g: [f32], s: [f32]) {
-    if s[7] < 0.0 || s[10] != 0.0 || g[27] > 2.0 { return }
+    if s[P_PTR_X] < 0.0 || s[P_DRAG] != 0.0 || g[W_IDLE] > 2.0 || s[P_CELL_W] <= 0.0 || s[P_ROW_H] <= 0.0 {
+        return
+    }
     for i in 0..12 {
-        let angle = i.to_f32()*(PI/6.0)
-        let col = ((s[7]-s[5])/s[3]+angle.cos()*9.0).floor().to_i32()
-        let row = ((s[8]-s[6])/s[4]+angle.sin()*7.0).floor().to_i32()
+        let angle = i.to_f32() * (std.f32.PI / 6.0)
+        let col = ((s[P_PTR_X] - s[P_LEFT]) / s[P_CELL_W] + angle.cos() * 9.0).floor().to_i32()
+        let row = ((s[P_PTR_Y] - s[P_TOP]) / s[P_ROW_H] + angle.sin() * 7.0).floor().to_i32()
         if col < 0 || col >= COLS || row < 0 || row >= ROWS { continue }
-        let k = BASE+(row*COLS+col).to_u64()*STRIDE
-        let id = g[k+4]
-        if g[k] > -950.0 && id >= 1.0 && id <= 30.0 && id != s[HIT] {
-            g[slot(id.to_u64())+18] = 1.0
+        let k = cell_at(col, row)
+        let id = g[k + CELL_ORGAN]
+        if g[k + CELL_DEPTH] > VISIBLE_DEPTH && id >= 1.0 && id <= 30.0 && id != s[P_HIT_ID] {
+            g[slot(id.to_u64()) + ORG_CURL_TARGET] = 1.0
         }
     }
 }
@@ -84,31 +92,33 @@ priv fn approach(mut g: [f32], s: [f32]) {
 // its original petal so a pluck immediately clears its brush trail.
 priv fn imprint(g: [f32], mut s: [f32], col: i32, row: i32) {
     if col < 0 || col >= COLS || row < 0 || row >= ROWS { return }
-    let at = BASE+(row*COLS+col).to_u64()*STRIDE
-    if g[at] < -950.0 || g[at+4] < 1.0 || g[at+4] > 30.0 { return }
-    let a = 320+s[55].to_u64()*4
+    let at = cell_at(col, row)
+    if g[at + CELL_DEPTH] < VISIBLE_DEPTH || g[at + CELL_ORGAN] < 1.0 || g[at + CELL_ORGAN] > 30.0 {
+        return
+    }
+    let a = MARKS + s[P_MARK_IDX].to_u64() * 4
     s[a] = col.to_f32()
-    s[a+1] = row.to_f32()
-    s[a+2] = g[at+4]
-    s[a+3] = 1.0
-    s[55] = ((s[55].to_u64()+1)%24).to_f32()
+    s[a + 1] = row.to_f32()
+    s[a + 2] = g[at + CELL_ORGAN]
+    s[a + 3] = 1.0
+    s[P_MARK_IDX] = ((s[P_MARK_IDX].to_u64() + 1) % MARK_CAP).to_f32()
 }
 
 priv fn traces(mut g: [f32], mut s: [f32], dt: f32) {
-    for k: u64 in 0..24 {
-        let a = 320+k*4
-        if s[a+3] <= 0.0 { continue }
-        s[a+3] = high(0.0,s[a+3]-dt*2.7)
+    for k: u64 in 0..MARK_CAP {
+        let a = MARKS + k * 4
+        if s[a + 3] <= 0.0 { continue }
+        s[a + 3] = high(0.0, s[a + 3] - dt * 2.7)
         for y: i32 in -1..=1 {
             for x: i32 in -2..=2 {
-                let col = s[a].to_i32()+x
-                let row = s[a+1].to_i32()+y
+                let col = s[a].to_i32() + x
+                let row = s[a + 1].to_i32() + y
                 if col < 0 || col >= COLS || row < 0 || row >= ROWS { continue }
-                let at = BASE+(row*COLS+col).to_u64()*STRIDE
-                if g[at] < -950.0 || g[at+4] != s[a+2] { continue }
-                let t = s[a+3]*(1.0-0.13*(x*x+y*y).to_f32())
-                g[at+3] = clamp(g[at+3]+0.066*t)
-                if g[at+6] < 0.26*t { g[at+1] = 5.0 }
+                let at = cell_at(col, row)
+                if g[at + CELL_DEPTH] < VISIBLE_DEPTH || g[at + CELL_ORGAN] != s[a + 2] { continue }
+                let t = s[a + 3] * (1.0 - 0.13 * (x * x + y * y).to_f32())
+                g[at + CELL_VALUE] = clamp(g[at + CELL_VALUE] + 0.066 * t)
+                if g[at + CELL_GRAIN] < 0.26 * t { g[at + CELL_GLYPH] = 5.0 }
             }
         }
     }

@@ -1,0 +1,71 @@
+namespace rose
+
+// Freestanding WebAssembly FFI entry points.
+// Each export validates shared-buffer lengths and delegates to a plain Blood helper.
+
+@export("rose_init")
+pub fn export_init(mut g: [f32], seed: u32, start: f32) {
+    if g.len() < WORLD_LEN { return }
+    init(mut g, seed, start)
+}
+
+@export("rose_pluck")
+pub fn export_pluck(mut g: [f32], id: i32, col: i32, row: i32, depth: f32, u: f32, vx: f32, vy: f32) -> i32 {
+    if g.len() < WORLD_LEN { return 0 }
+    pluck(mut g, id, col, row, depth, u, vx, vy)
+}
+
+@export("rose_step")
+pub fn export_step(mut g: [f32], delta: f32, hover: i32, dx: f32, dy: f32) {
+    if g.len() < WORLD_LEN { return }
+    step(mut g, delta, hover, dx, dy)
+}
+
+@export("rose_place")
+pub fn export_place(mut s: [f32], w: f32, h: f32) {
+    if s.len() < PLAYER_LEN { return }
+    place(mut s, w, h)
+}
+
+@export("rose_input")
+pub fn export_input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, touch: i32) {
+    if g.len() < WORLD_LEN || s.len() < PLAYER_LEN { return }
+    input(mut g, mut s, event, x, y, now, touch)
+}
+
+@export("rose_start")
+pub fn export_start(mut g: [f32], mut s: [f32], seed: u32, replay: i32, reduce: i32, entropy: u32) {
+    if g.len() < WORLD_LEN || s.len() < PLAYER_LEN { return }
+    start(mut g, mut s, seed, replay, reduce, entropy)
+}
+
+@export("rose_frame")
+pub fn export_frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
+    if g.len() < WORLD_LEN || s.len() < PLAYER_LEN { return }
+    frame(mut g, mut s, elapsed_ms, now)
+}
+
+@export("rose_atlas")
+pub fn export_atlas(mut pixels: [u32]) {
+    if pixels.len() < ATLAS_LEN { return }
+    atlas(mut pixels)
+}
+
+@export("rose_paint")
+pub fn export_paint(mut g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
+    if g.len() < WORLD_LEN || tiles.len() < ATLAS_LEN || frame.len() < FRAME_LEN || cache.len() < CELLS {
+        return
+    }
+    paint(mut g, tiles, mut frame, mut cache)
+}
+
+@export("rose_sound")
+pub fn export_sound(mut s: [f32], enabled: i32) {
+    if s.len() < PLAYER_LEN { return }
+    set_sound(mut s, enabled)
+}
+
+@export("rose_pcm")
+pub fn export_pcm(mut pcm: [f32], voice: u32, pitch: u32, sample_rate: u32) -> u32 {
+    samples(mut pcm, voice, pitch, sample_rate)
+}

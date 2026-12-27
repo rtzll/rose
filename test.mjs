@@ -10,7 +10,7 @@ const base = 1024,
   gridEnd = base + 224 * 180 * stride,
   drops = 216,
   n = gridEnd + 30 * drops * 6;
-const p = e.blood_alloc(n * 4, 16);
+const p = e.blood_alloc(n * 4, 16) >>> 0;
 assert.ok(p);
 const g = new Float32Array(e.memory.buffer, p, n);
 const step = (dt = 0.05, id = 0, dx = 0, dy = 0) => e.rose_step(p, n, dt, id, dx, dy);
@@ -186,7 +186,7 @@ console.log(
 // Allocate before taking views because memory.grow invalidates old views.
 const blocks = [];
 function block(length) {
-  const address = e.blood_alloc(length * 4, 16);
+  const address = e.blood_alloc(length * 4, 16) >>> 0;
   assert.ok(address);
   blocks.push([address, length]);
   return [address, length];

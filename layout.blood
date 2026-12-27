@@ -1,0 +1,342 @@
+namespace rose
+
+// Shared flat-buffer ABI constants and domain enums.
+// World memory (g: [f32]) holds a 1024-float header + organ table, followed by
+// a 224 x 180 x 7 character grid, followed by 30 petal spray buffers (216 drops x 6).
+priv const COLS: i32 = 224
+priv const ROWS: i32 = 180
+priv const COLS_U64: u64 = 224
+priv const ROWS_U64: u64 = 180
+priv const CELLS: u64 = COLS_U64 * ROWS_U64
+priv const BASE: u64 = 1024
+priv const STRIDE: u64 = 7
+priv const GRID_END: u64 = BASE + CELLS * STRIDE
+
+priv const DX: f32 = 6.0
+priv const DY: f32 = 7.65
+priv const EMPTY_DEPTH: f32 = -999.0
+priv const VISIBLE_DEPTH: f32 = -950.0
+
+// Organs 1..=30 are petals, 31..=35 are leaves, 36..=40 are thorns.
+priv const N: u64 = 40
+priv const PETALS: u64 = 30
+priv const LEAVES_END: u64 = 35
+priv const FLY_END: f32 = 3.1
+priv const REGROW_END: f32 = 5.25
+
+// Spray pool: 30 petals * 216 drops (24 jets x 9 drops) * 6 floats.
+priv const SPRAY: u64 = GRID_END
+priv const DROPS: u64 = 216
+priv const DROP_STRIDE: u64 = 6
+priv const WORLD_LEN: u64 = SPRAY + PETALS * DROPS * DROP_STRIDE
+
+// World header offsets (g[0..32] and g[1016]).
+priv const W_TIME: u64 = 0
+priv const W_WIND: u64 = 1
+priv const W_ANGLE: u64 = 2
+priv const W_BEAT_PHASE: u64 = 3
+priv const W_BASE_ANGLE: u64 = 4
+priv const W_AROUSAL: u64 = 5
+priv const W_SWAY_VEL: u64 = 6
+priv const W_SWAY: u64 = 7
+priv const W_FLYING: u64 = 8
+priv const W_REGROWING: u64 = 9
+priv const W_WAVE: u64 = 10
+priv const W_PLUCK_COL: u64 = 11
+priv const W_PLUCK_ROW: u64 = 12
+priv const W_PETAL_SERIAL: u64 = 13
+priv const W_THORN_SERIAL: u64 = 14
+priv const W_LEAF_SERIAL: u64 = 15
+priv const W_DIRTY_X: u64 = 16
+priv const W_DIRTY_Y: u64 = 17
+priv const W_DIRTY_W: u64 = 18
+priv const W_DIRTY_H: u64 = 19
+priv const W_REDUCED: u64 = 20
+priv const W_HELD: u64 = 21
+priv const W_FLINCH: u64 = 22
+priv const W_CLOSURE: u64 = 23
+priv const W_TRAIL_SWAY: u64 = 24
+priv const W_PRESS: u64 = 25
+priv const W_BEAT_AGE: u64 = 26
+priv const W_IDLE: u64 = 27
+priv const W_BPM_HZ: u64 = 28
+priv const W_TENSION: u64 = 29
+priv const W_BREATH: u64 = 30
+priv const W_CONTRACT: u64 = 31
+priv const W_REST: u64 = 1016
+
+// Per-organ record offsets (24 floats starting at slot(id)).
+priv const ORG_AGE: u64 = 0
+priv const ORG_HOVER: u64 = 1
+priv const ORG_SEED: u64 = 2
+priv const ORG_AX: u64 = 3
+priv const ORG_AY: u64 = 4
+priv const ORG_AZ: u64 = 5
+priv const ORG_DX: u64 = 6
+priv const ORG_DY: u64 = 7
+priv const ORG_VX: u64 = 8
+priv const ORG_VY: u64 = 9
+priv const ORG_SNAP_TIME: u64 = 10
+priv const ORG_SNAP_WIND: u64 = 11
+priv const ORG_SNAP_ANGLE: u64 = 12
+priv const ORG_SNAP_LIFT: u64 = 13
+priv const ORG_FLINCH: u64 = 14
+priv const ORG_GRAB_X: u64 = 15
+priv const ORG_GRAB_Y: u64 = 16
+priv const ORG_CURL: u64 = 17
+priv const ORG_CURL_TARGET: u64 = 18
+priv const ORG_SERIAL: u64 = 19
+priv const ORG_SPRING_X: u64 = 20
+priv const ORG_SPRING_Y: u64 = 21
+priv const ORG_SPRING_VX: u64 = 22
+priv const ORG_SPRING_VY: u64 = 23
+
+// Grid cell offsets (7 floats starting at BASE + k * STRIDE).
+priv const CELL_DEPTH: u64 = 0
+priv const CELL_GLYPH: u64 = 1
+priv const CELL_PALETTE: u64 = 2
+priv const CELL_VALUE: u64 = 3
+priv const CELL_ORGAN: u64 = 4
+priv const CELL_U: u64 = 5
+priv const CELL_GRAIN: u64 = 6
+
+// Player memory (s: [f32]) offsets and pools.
+priv const PLAYER_LEN: u64 = 240000
+priv const P_WIDTH: u64 = 0
+priv const P_HEIGHT: u64 = 1
+priv const P_ZOOM: u64 = 2
+priv const P_CELL_W: u64 = 3
+priv const P_ROW_H: u64 = 4
+priv const P_LEFT: u64 = 5
+priv const P_TOP: u64 = 6
+priv const P_PTR_X: u64 = 7
+priv const P_PTR_Y: u64 = 8
+priv const P_HOVER: u64 = 9
+priv const P_DRAG: u64 = 10
+priv const P_PINCH: u64 = 11
+priv const P_HIT_ID: u64 = 12
+priv const P_HIT_COL: u64 = 13
+priv const P_HIT_ROW: u64 = 14
+priv const P_HIT_DEPTH: u64 = 15
+priv const P_HIT_U: u64 = 16
+priv const P_PICK_X: u64 = 17
+priv const P_PICK_Y: u64 = 18
+priv const P_DRAG_X: u64 = 19
+priv const P_DRAG_Y: u64 = 20
+priv const P_VEL_X: u64 = 21
+priv const P_VEL_Y: u64 = 22
+priv const P_MOVE_MS: u64 = 23
+priv const P_REDUCED: u64 = 24
+priv const P_RUNNING: u64 = 25
+priv const P_SETTLED: u64 = 26
+priv const P_PREV_BEAT: u64 = 27
+priv const P_MELODY: u64 = 28
+priv const P_BRUSH_MS: u64 = 29
+priv const P_SEED: u64 = 30
+priv const P_RNG_LO: u64 = 31
+priv const P_HUD_X: u64 = 32
+priv const P_HUD_Y: u64 = 33
+priv const P_BPM: u64 = 34
+priv const P_CURSOR_R: u64 = 35
+priv const P_LABEL_KIND: u64 = 36
+priv const P_LABEL_NUM: u64 = 37
+priv const P_LABEL_SIDE: u64 = 38
+priv const P_LABEL_ALPHA: u64 = 39
+priv const P_DWELL_ID: u64 = 40
+priv const P_DWELL_MS: u64 = 41
+priv const P_TENSION: u64 = 42
+priv const P_PULL_X: u64 = 43
+priv const P_PULL_Y: u64 = 44
+priv const P_PAN: u64 = 45
+priv const P_STRETCH_LVL: u64 = 46
+priv const P_STRETCH_MS: u64 = 47
+priv const P_SOUND_ON: u64 = 48
+priv const P_SOUND_LEN: u64 = 49
+priv const P_SPRITE_LEN: u64 = 50
+priv const P_SPARK_IDX: u64 = 51
+priv const P_RNG_HI: u64 = 52
+priv const P_PRESS_POS: u64 = 53
+priv const P_PRESS_VEL: u64 = 54
+priv const P_MARK_IDX: u64 = 55
+priv const P_BEAD_IDX: u64 = 56
+
+priv const PULSE: u64 = 64
+priv const PULSE_LEN: u64 = 62
+priv const SOUNDS: u64 = 160
+priv const SOUND_CAP: u64 = 32
+priv const PANS: u64 = 288
+priv const MARKS: u64 = 320
+priv const MARK_CAP: u64 = 24
+priv const SPARKS: u64 = 512
+priv const SPARK_CAP: u64 = 160
+priv const SPRITES: u64 = 1792
+priv const BEADS: u64 = 238000
+priv const BEAD_CAP: u64 = 160
+
+// Atlas and RGBA framebuffer dimensions.
+priv const TILE_W: u64 = 8
+priv const TILE_H: u64 = 10
+priv const ATLAS_W: u64 = 160
+priv const ATLAS_H: u64 = 2880
+priv const ATLAS_LEN: u64 = ATLAS_W * ATLAS_H
+priv const FRAME_W: u64 = COLS_U64 * TILE_W
+priv const FRAME_H: u64 = ROWS_U64 * TILE_H
+priv const FRAME_LEN: u64 = FRAME_W * FRAME_H
+
+@inline
+priv fn slot(id: u64) -> u64 { 32 + 24 * id }
+
+@inline
+priv fn spray_start(id: u64) -> u64 { SPRAY + (id - 1) * DROPS * DROP_STRIDE }
+
+@inline
+priv fn cell_at(col: i32, row: i32) -> u64 { BASE + (row * COLS + col).to_u64() * STRIDE }
+
+@inline
+priv fn low(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+
+@inline
+priv fn high(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+@inline
+priv fn clamp(x: f32) -> f32 { low(1.0, high(0.0, x)) }
+
+@inline
+priv fn smooth(x: f32) -> f32 {
+    let v = clamp(x)
+    v * v * (3.0 - 2.0 * v)
+}
+
+@inline
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+@inline
+priv fn sq(x: f32) -> f32 { x * x }
+
+@derive(Copy)
+priv enum OrganKind {
+    Petal
+    Leaf
+    Thorn
+}
+
+@inline
+priv fn organ_kind(id: u64) -> OrganKind {
+    if id <= PETALS { .Petal }
+    else if id <= LEAVES_END { .Leaf }
+    else { .Thorn }
+}
+
+@derive(Copy)
+priv enum SurfaceKind {
+    Foliage
+    Petal
+}
+
+@derive(Copy)
+priv enum InputEvent {
+    Down
+    Move
+    Up
+    Cancel
+    Leave
+    PinchStart
+    PinchMove
+    Wheel
+    ResetZoom
+    KeyboardPluck
+}
+
+priv fn input_event_from_i32(raw: i32) -> Option<InputEvent> {
+    match raw {
+        1 => .Some(.Down)
+        2 => .Some(.Move)
+        3 => .Some(.Up)
+        4 => .Some(.Cancel)
+        5 => .Some(.Leave)
+        6 => .Some(.PinchStart)
+        7 => .Some(.PinchMove)
+        8 => .Some(.Wheel)
+        9 => .Some(.ResetZoom)
+        10 => .Some(.KeyboardPluck)
+        _ => .None
+    }
+}
+
+@derive(Copy)
+priv enum Voice {
+    Splash
+    Heartbeat
+    OpenLow
+    OpenHigh
+    Brush
+    Growth
+    Return
+    PetalA
+    PetalB
+    FoliageA
+    FoliageB
+    Snap
+    Rustle
+    Stretch
+}
+
+priv fn voice_to_u32(v: Voice) -> u32 {
+    match v {
+        .Splash => 0
+        .Heartbeat => 1
+        .OpenLow => 2
+        .OpenHigh => 3
+        .Brush => 4
+        .Growth => 5
+        .Return => 6
+        .PetalA => 7
+        .PetalB => 8
+        .FoliageA => 9
+        .FoliageB => 10
+        .Snap => 11
+        .Rustle => 12
+        .Stretch => 13
+    }
+}
+
+priv fn voice_from_u32(raw: u32) -> Option<Voice> {
+    match raw {
+        0 => .Some(.Splash)
+        1 => .Some(.Heartbeat)
+        2 => .Some(.OpenLow)
+        3 => .Some(.OpenHigh)
+        4 => .Some(.Brush)
+        5 => .Some(.Growth)
+        6 => .Some(.Return)
+        7 => .Some(.PetalA)
+        8 => .Some(.PetalB)
+        9 => .Some(.FoliageA)
+        10 => .Some(.FoliageB)
+        11 => .Some(.Snap)
+        12 => .Some(.Rustle)
+        13 => .Some(.Stretch)
+        _ => .None
+    }
+}
+
+priv fn voice_is_spatial(v: Voice) -> bool {
+    match v {
+        .Heartbeat | .OpenLow | .OpenHigh | .Growth => false
+        .Splash | .Brush | .Return | .PetalA | .PetalB | .FoliageA | .FoliageB | .Snap | .Rustle | .Stretch => true
+    }
+}
+
+@derive(Copy)
+priv enum BeadKind {
+    Mist
+    Drop
+    Adhered { petal: u64 }
+}
+
+@inline
+priv fn bead_kind(surface: f32) -> BeadKind {
+    if surface > 0.0 { .Adhered { petal: surface.to_u64() } }
+    else if surface < 0.0 { .Mist }
+    else { .Drop }
+}

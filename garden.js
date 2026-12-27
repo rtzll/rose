@@ -198,7 +198,7 @@ async function boot() {
   atlas.height = 2880;
   // Finish all allocations before creating views, since Wasm memory can grow.
   const allocate = (n) => {
-    const p = wasm.blood_alloc(n * 4, 16);
+    const p = wasm.blood_alloc(n * 4, 16) >>> 0;
     if (!p) throw Error('Could not allocate the rose player.');
     return [p, n];
   };

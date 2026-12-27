@@ -2,286 +2,336 @@ namespace rose
 
 // Player memory is separate from the flower so replay can preserve the
 // viewport, motion preference, sound switch and browser clock.
-// 0..6 viewport width, height, zoom, cell width, row height, left, top
-// 7..11 pointer x/y, hover, drag flag, initial pinch distance
-// 12..18 hit (id, column, row, depth, u), last hit-test x/y
-// 19..23 drag origin, filtered velocity and last move time in ms
-// 24..31 reduced motion, running, settled, previous beat, melody index,
-//         last brush sound, seed, spark random state
-// 32..47 overlay, 48..49 sound enable and queue length, 50..55 timing/effects
-// 64..125 pulse, 160..287 audio commands, 288..319 pan, 320..415 marks, 512.. sparks
-priv const HIT: u64 = 12
-priv const SPARKS: u64 = 512
 
-@export("rose_place")
-pub fn export_place(mut s: [f32], w: f32, h: f32) {
-    place(mut s, w, h)
-}
 priv fn place(mut s: [f32], w: f32, h: f32) {
-    s[0] = w
-    s[1] = h
+    s[P_WIDTH] = w
+    s[P_HEIGHT] = h
     let mobile = w < 850.0
     let available = high(1.0, h - (if mobile { 74.0 } else { 55.0 }))
-    s[3] = low(high(1.0,w)/176.0, available/222.0) * s[2]
-    s[4] = s[3] * DY / DX
-    s[5] = w * 0.5 - s[3] * 112.5
-    s[6] = (h - (if mobile { 40.0 } else { 32.0 })) * 0.5 - s[4] * 90.0
-    if s[10] == 0.0 { s[HIT] = 0.0 }
-    s[26] = 0.0
+    let scale = if s[P_ZOOM] > 0.0 { s[P_ZOOM] } else { 1.0 }
+    s[P_CELL_W] = low(high(1.0, w) / 176.0, available / 222.0) * scale
+    s[P_ROW_H] = s[P_CELL_W] * DY / DX
+    s[P_LEFT] = w * 0.5 - s[P_CELL_W] * 112.5
+    s[P_TOP] = (h - (if mobile { 40.0 } else { 32.0 })) * 0.5 - s[P_ROW_H] * 90.0
+    if s[P_DRAG] == 0.0 { s[P_HIT_ID] = 0.0 }
+    s[P_SETTLED] = 0.0
 }
 
 priv fn zoom(mut s: [f32], amount: f32) {
-    let w = s[0]
-    let h = s[1]
-    s[2] = low(2.6, high(0.65, amount))
+    let w = s[P_WIDTH]
+    let h = s[P_HEIGHT]
+    s[P_ZOOM] = low(2.6, high(0.65, amount))
     place(mut s, w, h)
 }
 
 // Search the visible lattice. Only the narrow thorns get extra reach.
 priv fn pick(g: [f32], mut s: [f32], x: f32, y: f32, radius: i32) {
-    s[HIT] = 0.0
-    s[17] = x
-    s[18] = y
-    let cell = s[3]
-    let row = s[4]
-    let c = ((x-s[5])/cell).floor().to_i32()
-    let r = ((y-s[6])/row).floor().to_i32()
+    s[P_HIT_ID] = 0.0
+    s[P_PICK_X] = x
+    s[P_PICK_Y] = y
+    let cell = s[P_CELL_W]
+    let row = s[P_ROW_H]
+    if cell <= 0.0 || row <= 0.0 { return }
+    let c = ((x - s[P_LEFT]) / cell).floor().to_i32()
+    let r = ((y - s[P_TOP]) / row).floor().to_i32()
     let extra: f32 = if radius == 3 { 12.0 } else if radius == 1 { 6.0 } else { 0.0 }
-    let reach = high(radius.to_f32(),low(10.0,(extra/cell).ceil())).to_i32()
+    let reach = high(radius.to_f32(), low(10.0, (extra / cell).ceil())).to_i32()
     let dist: f32 = 1.0e20
     for i in -reach..=reach {
         for j in -reach..=reach {
-            let col = c+i
-            let ry = r+j
+            let col = c + i
+            let ry = r + j
             if col < 0 || col >= COLS || ry < 0 || ry >= ROWS { continue }
-            let at = BASE + (ry*COLS+col).to_u64()*STRIDE
-            let id = g[at+4]
-            if g[at] < -950.0 || id <= 0.0 || g[slot(id.to_u64())] >= 0.0 { continue }
-            let d = sq(i.to_f32()*cell) + sq(j.to_f32()*row)
-            if (i < -radius || i > radius || j < -radius || j > radius) && (id <= 35.0 || d > sq(extra)) { continue }
+            let at = cell_at(col, ry)
+            let id = g[at + CELL_ORGAN]
+            if g[at + CELL_DEPTH] < VISIBLE_DEPTH || id <= 0.0 || g[slot(id.to_u64()) + ORG_AGE] >= 0.0 {
+                continue
+            }
+            let d = sq(i.to_f32() * cell) + sq(j.to_f32() * row)
+            let is_thorn = match organ_kind(id.to_u64()) { .Thorn => true, .Petal | .Leaf => false }
+            if (i < -radius || i > radius || j < -radius || j > radius) && (!is_thorn || d > sq(extra)) {
+                continue
+            }
             if d >= dist { continue }
             dist = d
-            s[HIT] = id
-            s[13] = col.to_f32()
-            s[14] = ry.to_f32()
-            s[15] = g[at]
-            s[16] = g[at+5]
+            s[P_HIT_ID] = id
+            s[P_HIT_COL] = col.to_f32()
+            s[P_HIT_ROW] = ry.to_f32()
+            s[P_HIT_DEPTH] = g[at + CELL_DEPTH]
+            s[P_HIT_U] = g[at + CELL_U]
         }
     }
 }
 
 priv fn locked(g: [f32], s: [f32]) -> bool {
-    s[HIT] > 0.0 && g[slot(s[HIT].to_u64())] < 0.0 && sq(s[7]-s[17])+sq(s[8]-s[18]) < 9.0
+    s[P_HIT_ID] > 0.0
+        && g[slot(s[P_HIT_ID].to_u64()) + ORG_AGE] < 0.0
+        && sq(s[P_PTR_X] - s[P_PICK_X]) + sq(s[P_PTR_Y] - s[P_PICK_Y]) < 9.0
 }
 
 priv fn grain(mut s: [f32]) -> f32 {
     // Store both halves of the random state without losing low bits to f32.
-    let n = s[31].to_u64() + s[52].to_u64()*65536
-    let next = n*16807 % 2147483647
-    s[31] = (next%65536).to_f32()
-    s[52] = (next/65536).to_f32()
+    let n = s[P_RNG_LO].to_u64() + s[P_RNG_HI].to_u64() * 65536
+    if n == 0 || n >= 2147483647 { n = (n % 2147483646) + 1 }
+    let next = n * 16807 % 2147483647
+    s[P_RNG_LO] = (next % 65536).to_f32()
+    s[P_RNG_HI] = (next / 65536).to_f32()
     n.to_f32() / 2147483647.0
 }
 
 priv fn scatter(mut s: [f32], id: u64, vx: f32) {
-    let glyphs = [4.0f32,4.0,6.0,9.0,12.0,19.0]
-    let count: u64 = if id > 35 { 7 } else { 24 }
+    let glyphs = [4.0f32, 4.0, 6.0, 9.0, 12.0, 19.0]
+    let is_thorn = match organ_kind(id) { .Thorn => true, .Petal | .Leaf => false }
+    let count: u64 = if is_thorn { 7 } else { 24 }
     for i: u64 in 0..count {
-        let a = SPARKS + s[51].to_u64()*8
-        let angle = grain(mut s)*2.0*PI
-        s[a] = s[13]
-        s[a+1] = s[14]
-        s[a+2] = 0.0
-        s[a+3] = 0.48 + grain(mut s)*0.91
-        s[a+4] = if id > 35 { 7.0 } else { 3.0 }
-        s[a+5] = angle.cos()*(4.0 + grain(mut s)*15.0) + vx*0.023
-        s[a+6] = angle.sin()*18.0 - 14.0
-        s[a+7] = glyphs[i%6]
-        s[51] = ((s[51].to_u64()+1)%160).to_f32()
+        let a = SPARKS + s[P_SPARK_IDX].to_u64() * 8
+        let angle = grain(mut s) * std.f32.TAU
+        s[a] = s[P_HIT_COL]
+        s[a + 1] = s[P_HIT_ROW]
+        s[a + 2] = 0.0
+        s[a + 3] = 0.48 + grain(mut s) * 0.91
+        s[a + 4] = if is_thorn { 7.0 } else { 3.0 }
+        s[a + 5] = angle.cos() * (4.0 + grain(mut s) * 15.0) + vx * 0.023
+        s[a + 6] = angle.sin() * 18.0 - 14.0
+        s[a + 7] = glyphs[i % 6]
+        s[P_SPARK_IDX] = ((s[P_SPARK_IDX].to_u64() + 1) % SPARK_CAP).to_f32()
     }
 }
 
 priv fn release_hit(mut g: [f32], mut s: [f32], speed_x: f32, speed_y: f32) {
-    let id = s[HIT].to_u64()
+    let id = s[P_HIT_ID].to_u64()
     if id == 0 { return }
-    let vx = low(250.0,high(-250.0,speed_x*DX/s[3]))
-    let vy = low(155.0,high(-210.0,-speed_y*DY/s[4]))
-    if pluck(mut g,id.to_i32(),s[13].to_i32(),s[14].to_i32(),s[15],s[16],vx,vy) == 0 { return }
-    if s[24] == 0.0 {
-        if id > 30 { scatter(mut s,id,vx) }
-        else { mist(mut s,g[11],g[12]) }
+    let vx = low(250.0, high(-250.0, speed_x * DX / s[P_CELL_W]))
+    let vy = low(155.0, high(-210.0, -speed_y * DY / s[P_ROW_H]))
+    if pluck(
+        mut g,
+        id.to_i32(),
+        s[P_HIT_COL].to_i32(),
+        s[P_HIT_ROW].to_i32(),
+        s[P_HIT_DEPTH],
+        s[P_HIT_U],
+        vx,
+        vy,
+    ) == 0 {
+        return
     }
-    s[45] = pan(s,g[11])
-    pluck_sound(mut s,id,g[slot(id)+19])
+    if s[P_REDUCED] == 0.0 {
+        match organ_kind(id) {
+            .Petal => mist(mut s, g[W_PLUCK_COL], g[W_PLUCK_ROW])
+            .Leaf | .Thorn => scatter(mut s, id, vx)
+        }
+    }
+    s[P_PAN] = pan(s, g[W_PLUCK_COL])
+    pluck_sound(mut s, id, g[slot(id) + ORG_SERIAL])
+}
+
+priv fn on_pointer_down(g: [f32], mut s: [f32], x: f32, y: f32, now: f32, touch: i32) {
+    s[P_STRETCH_LVL] = 0.0
+    s[P_DWELL_ID] = 0.0
+    s[P_PTR_X] = x
+    s[P_PTR_Y] = y
+    if !locked(g, s) { pick(g, mut s, x, y, if touch != 0 { 3 } else { 1 }) }
+    s[P_DRAG] = if s[P_HIT_ID] > 0.0 { 1.0 } else { 0.0 }
+    if s[P_DRAG] > 0.0 && s[P_REDUCED] == 0.0 { s[P_PRESS_POS] = high(0.52, s[P_PRESS_POS]) }
+    s[P_DRAG_X] = x
+    s[P_DRAG_Y] = y
+    s[P_VEL_X] = 0.0
+    s[P_VEL_Y] = 0.0
+    s[P_MOVE_MS] = now
+}
+
+priv fn on_pointer_move(mut g: [f32], mut s: [f32], x: f32, y: f32, now: f32, touch: i32) {
+    if s[P_DRAG] == 0.0 && touch == 0 { brush(mut g, mut s, x, y) }
+    if s[P_DRAG] != 0.0 {
+        let dt = high(8.0, now - s[P_MOVE_MS])
+        s[P_VEL_X] = 0.44 * s[P_VEL_X] + 560.0 * (x - s[P_PTR_X]) / dt
+        s[P_VEL_Y] = 0.44 * s[P_VEL_Y] + 560.0 * (y - s[P_PTR_Y]) / dt
+        s[P_MOVE_MS] = now
+    }
+    s[P_PTR_X] = x
+    s[P_PTR_Y] = y
+}
+
+priv fn on_pointer_end(mut g: [f32], mut s: [f32], release: bool, x: f32, y: f32, now: f32, touch: i32) {
+    if release && s[P_DRAG] != 0.0 {
+        let moving = now - s[P_MOVE_MS] <= 90.0
+        let vx = if moving { s[P_VEL_X] } else { 0.0 }
+        let vy = if moving { s[P_VEL_Y] } else { 0.0 }
+        release_hit(mut g, mut s, vx, vy)
+    }
+    s[P_DRAG] = 0.0
+    s[P_HIT_ID] = 0.0
+    if touch != 0 || x < 0.0 || y < 0.0 || x > s[P_WIDTH] || y > s[P_HEIGHT] {
+        s[P_PTR_X] = -500.0
+        s[P_PTR_Y] = -500.0
+    }
+}
+
+priv fn on_pinch(mut s: [f32], starting: bool, x: f32, y: f32) {
+    let distance = high(0.01, (x * x + y * y).sqrt())
+    s[P_PTR_X] = -500.0
+    s[P_PTR_Y] = -500.0
+    s[P_DRAG] = 0.0
+    s[P_HIT_ID] = 0.0
+    if starting {
+        s[P_DWELL_ID] = 0.0
+        let z = if s[P_ZOOM] > 0.0 { s[P_ZOOM] } else { 1.0 }
+        s[P_PINCH] = distance / z
+    } else if s[P_PINCH] > 0.0 {
+        zoom(mut s, distance / s[P_PINCH])
+    }
+}
+
+priv fn on_keyboard_pluck(mut g: [f32], mut s: [f32]) {
+    if s[P_DRAG] != 0.0 { return }
+    let mx = s[P_PTR_X]
+    let my = s[P_PTR_Y]
+    pick(g, mut s, mx, my, 1)
+    if s[P_HIT_ID] == 0.0 {
+        let cx = s[P_LEFT] + 105.0 * s[P_CELL_W]
+        let cy = s[P_TOP] + 52.0 * s[P_ROW_H]
+        pick(g, mut s, cx, cy, 36)
+    }
+    release_hit(mut g, mut s, 0.0, 0.0)
+    s[P_HIT_ID] = 0.0
 }
 
 // Pointer down, move, up, cancel, leave, pinch start/move, wheel,
 // reset zoom and keyboard pluck. The browser only tracks pointer IDs.
-@export("rose_input")
-pub fn input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, touch: i32) {
-    g[27] = 0.0
-    if event == 1 { s[46] = 0.0 }
-    // Clear the dwell even if press or leave falls between animation frames.
-    if event == 1 || event == 5 || event == 6 { s[40] = 0.0 }
-    if event == 1 {
-        s[7] = x
-        s[8] = y
-        if !locked(g,s) { pick(g,mut s,x,y,if touch != 0 { 3 } else { 1 }) }
-        s[10] = if s[HIT] > 0.0 { 1.0 } else { 0.0 }
-        if s[10] > 0.0 && s[24] == 0.0 { s[53] = high(0.52,s[53]) }
-        s[19] = x
-        s[20] = y
-        s[21] = 0.0
-        s[22] = 0.0
-        s[23] = now
-    } else if event == 2 {
-        if s[10] == 0.0 && touch == 0 { brush(mut g,mut s,x,y) }
-        if s[10] != 0.0 {
-            let dt = high(8.0,now-s[23])
-            s[21] = 0.44*s[21] + 560.0*(x-s[7])/dt
-            s[22] = 0.44*s[22] + 560.0*(y-s[8])/dt
-            s[23] = now
+priv fn input(mut g: [f32], mut s: [f32], event: i32, x: f32, y: f32, now: f32, touch: i32) {
+    g[W_IDLE] = 0.0
+    let .Some(ev) = input_event_from_i32(event) else { return }
+    match ev {
+        .Down => on_pointer_down(g, mut s, x, y, now, touch)
+        .Move => on_pointer_move(mut g, mut s, x, y, now, touch)
+        .Up => on_pointer_end(mut g, mut s, true, x, y, now, touch)
+        .Cancel => on_pointer_end(mut g, mut s, false, x, y, now, touch)
+        .Leave => {
+            s[P_DWELL_ID] = 0.0
+            if s[P_DRAG] == 0.0 {
+                s[P_PTR_X] = -500.0
+                s[P_PTR_Y] = -500.0
+            }
         }
-        s[7] = x
-        s[8] = y
-    } else if event == 3 || event == 4 {
-        if event == 3 && s[10] != 0.0 {
-            let moving = now-s[23] <= 90.0
-            let vx = if moving { s[21] } else { 0.0 }
-            let vy = if moving { s[22] } else { 0.0 }
-            release_hit(mut g,mut s,vx,vy)
-        }
-        s[10] = 0.0
-        s[HIT] = 0.0
-        if touch != 0 || x < 0.0 || y < 0.0 || x > s[0] || y > s[1] {
-            s[7] = -500.0
-            s[8] = -500.0
-        }
-    } else if event == 5 {
-        if s[10] == 0.0 {
-            s[7] = -500.0
-            s[8] = -500.0
-        }
-    } else if event == 6 || event == 7 {
-        let distance = high(0.01,(x*x+y*y).sqrt())
-        s[7] = -500.0
-        s[8] = -500.0
-        s[10] = 0.0
-        s[HIT] = 0.0
-        if event == 6 { s[11] = distance/s[2] }
-        else {
-            let amount = distance/s[11]
-            zoom(mut s,amount)
-        }
-    } else if event == 8 || event == 9 {
-        let amount = if event == 9 { 1.0 } else { s[2]*(-y*0.0015).exp() }
-        zoom(mut s,amount)
-    } else if event == 10 && s[10] == 0.0 {
-        let mx = s[7]
-        let my = s[8]
-        pick(g,mut s,mx,my,1)
-        if s[HIT] == 0.0 {
-            let cx = s[5]+105.0*s[3]
-            let cy = s[6]+52.0*s[4]
-            pick(g,mut s,cx,cy,36)
-        }
-        release_hit(mut g,mut s,0.0,0.0)
-        s[HIT] = 0.0
+        .PinchStart => on_pinch(mut s, true, x, y)
+        .PinchMove => on_pinch(mut s, false, x, y)
+        .Wheel => zoom(mut s, s[P_ZOOM] * (-y * 0.0015).exp())
+        .ResetZoom => zoom(mut s, 1.0)
+        .KeyboardPluck => on_keyboard_pluck(mut g, mut s)
     }
 }
 
-@export("rose_start")
-pub fn start(mut g: [f32], mut s: [f32], seed: u32, replay: i32, reduce: i32, entropy: u32) {
-    let w = s[0]
-    let h = s[1]
-    let enabled = s[48]
+priv fn start(mut g: [f32], mut s: [f32], seed: u32, replay: i32, reduce: i32, entropy: u32) {
+    let w = s[P_WIDTH]
+    let h = s[P_HEIGHT]
+    let enabled = s[P_SOUND_ON]
     for v in mut s { v = 0.0 }
-    s[48] = enabled
-    s[24] = reduce.to_f32()
-    s[25] = if replay != 0 || reduce == 0 { 1.0 } else { 0.0 }
-    s[30] = seed.to_f32()
-    s[31] = (entropy%65536).to_f32()
-    s[52] = (entropy/65536).to_f32()
-    s[7] = -500.0
-    s[8] = -500.0
-    s[2] = 1.0
-    place(mut s,w,h)
-    s[26] = 1.0
-    init(mut g,seed,if replay != 0 { 0.0 } else if reduce != 0 { 7.0 } else { 2.45 })
-    g[20] = s[24]
-    step(mut g,0.0,0,0.0,0.0)
-    note(mut s,2,0,0.0)
-    overlay(g,mut s,0.0)
+    s[P_SOUND_ON] = enabled
+    s[P_REDUCED] = reduce.to_f32()
+    s[P_RUNNING] = if replay != 0 || reduce == 0 { 1.0 } else { 0.0 }
+    s[P_SEED] = seed.to_f32()
+    // Keep Park-Miller seed strictly in [1, 2147483646] so grain() never sticks at 0.
+    let e = (entropy % 2147483646) + 1
+    s[P_RNG_LO] = (e % 65536).to_f32()
+    s[P_RNG_HI] = (e / 65536).to_f32()
+    s[P_PTR_X] = -500.0
+    s[P_PTR_Y] = -500.0
+    s[P_ZOOM] = 1.0
+    place(mut s, w, h)
+    s[P_SETTLED] = 1.0
+    init(mut g, seed, if replay != 0 { 0.0 } else if reduce != 0 { 7.0 } else { 2.45 })
+    g[W_REDUCED] = s[P_REDUCED]
+    step(mut g, 0.0, 0, 0.0, 0.0)
+    note(mut s, .OpenLow, 0, 0.0)
+    overlay(g, mut s, 0.0)
 }
 
-@export("rose_frame")
-pub fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
-    let dt = high(0.0,low(0.055,(elapsed_ms/1000.0).to_f32()))
-    let drag = s[10] > 0.0
-    if !drag && !locked(g,s) {
-        let x = s[7]
-        let y = s[8]
-        pick(g,mut s,x,y,1)
-    }
-    let hover = s[HIT].to_i32()
-    if s[9] != s[HIT] {
-        s[26] = 0.0
-        if hover > 0 && now-s[29] > 175.0 {
-            s[45] = pan(s,s[13])
-            note(mut s,4,4+hover.to_u32()%6,0.0)
-            s[29] = now
+priv fn update_hover_label(mut s: [f32], drag: bool, hover: i32, now: f32) {
+    if s[P_HOVER] != s[P_HIT_ID] {
+        s[P_SETTLED] = 0.0
+        if hover > 0 && now - s[P_BRUSH_MS] > 175.0 {
+            s[P_PAN] = pan(s, s[P_HIT_COL])
+            note(mut s, .Brush, 4 + hover.to_u32() % 6, 0.0)
+            s[P_BRUSH_MS] = now
         }
     }
     // Only the label waits. The cursor, lift and sound follow the hit immediately.
-    // 39 = opacity, 40 = eligible part, 41 = first frame over that part (ms).
-    let label = if drag { 0.0 } else { s[HIT] }
-    if label != s[40] {
-        s[40] = label
-        s[41] = now
+    let label = if drag { 0.0 } else { s[P_HIT_ID] }
+    if label != s[P_DWELL_ID] {
+        s[P_DWELL_ID] = label
+        s[P_DWELL_MS] = now
     }
-    let elapsed = now-s[41]
-    s[39] = if label == 0.0 || elapsed < 180.0 { 0.0 }
-            else if s[24] != 0.0 { 1.0 } else { smooth((elapsed-180.0)/100.0) }
-    s[9] = s[HIT]
+    let elapsed = now - s[P_DWELL_MS]
+    s[P_LABEL_ALPHA] = if label == 0.0 || elapsed < 180.0 { 0.0 }
+        else if s[P_REDUCED] != 0.0 { 1.0 }
+        else { smooth((elapsed - 180.0) / 100.0) }
+    s[P_HOVER] = s[P_HIT_ID]
+}
+
+@derive(Copy)
+priv struct DragPull { dx: f32, dy: f32 }
+
+priv fn compute_drag(mut g: [f32], mut s: [f32], drag: bool, now: f32) -> DragPull {
     // Saturate the length of the pull, keeping its direction even on diagonals.
-    let dx = if drag { (s[7]-s[19])*DX/s[3] } else { 0.0 }
-    let dy = if drag { (s[20]-s[8])*DY/s[4] } else { 0.0 }
-    let d2 = dx*dx+dy*dy
-    let spring = 115.0/(115.0*115.0+d2).sqrt()
-    let tension = d2.sqrt()*spring/115.0
-    s[42] = if s[24] == 0.0 { tension } else { 0.0 }
-    s[43] = dx
-    s[44] = -dy
-    g[29] = s[42]
-    let level = (tension*5.0).floor()
-    if level > s[46] && now >= s[47] {
-        s[45] = pan(s,s[13])
-        sound(mut s,13,0,0.0,0.78+level*0.13)
-        s[46] = level
-        s[47] = now+82.0
+    let dx = if drag { (s[P_PTR_X] - s[P_DRAG_X]) * DX / s[P_CELL_W] } else { 0.0 }
+    let dy = if drag { (s[P_DRAG_Y] - s[P_PTR_Y]) * DY / s[P_ROW_H] } else { 0.0 }
+    let d2 = dx * dx + dy * dy
+    let spring = 115.0 / (115.0 * 115.0 + d2).sqrt()
+    let tension = d2.sqrt() * spring / 115.0
+    s[P_TENSION] = if s[P_REDUCED] == 0.0 { tension } else { 0.0 }
+    s[P_PULL_X] = dx
+    s[P_PULL_Y] = -dy
+    g[W_TENSION] = s[P_TENSION]
+    let level = (tension * 5.0).floor()
+    if level > s[P_STRETCH_LVL] && now >= s[P_STRETCH_MS] {
+        s[P_PAN] = pan(s, s[P_HIT_COL])
+        sound(mut s, .Stretch, 0, 0.0, 0.78 + level * 0.13)
+        s[P_STRETCH_LVL] = level
+        s[P_STRETCH_MS] = now + 82.0
     }
-    let old = g[0]
-    let simulate = s[25] != 0.0 || drag || g[8]+g[9] > 0.0 || s[26] == 0.0 || hover != 0 || g[5] > 0.005
-    if s[24] != 0.0 && hover == 0 && !drag {
-        for id: u64 in 1..=N { g[slot(id)+1] = 0.0 }
-    }
-    g[21] = if drag && s[24] == 0.0 { s[HIT] } else { 0.0 }
-    if s[24] == 0.0 { approach(mut g,s) }
-    if g[9] > 0.0 && s[48] != 0.0 { returns(g,mut s,dt) }
-    if !simulate && s[48] != 0.0 { heartbeat_step(mut g,dt) }
-    step(mut g,if simulate { dt } else { 0.0 },hover,dx*spring,dy*spring)
-    if s[24] == 0.0 {
-        traces(mut g,mut s,dt)
-        if g[8] > 0.0 { breakup(mut g,mut s,dt) }
-    }
-    if g[3] < s[27] { note(mut s,1,0,0.0) }
-    s[27] = g[3]
-    let marks = [1.65f32,2.6,3.3,4.1,4.8,5.5]
+    DragPull { dx: dx * spring, dy: dy * spring }
+}
+
+priv fn emit_growth_cues(g: [f32], mut s: [f32], old_time: f32) {
+    if g[W_BEAT_PHASE] < s[P_PREV_BEAT] { note(mut s, .Heartbeat, 0, 0.0) }
+    s[P_PREV_BEAT] = g[W_BEAT_PHASE]
+    let marks = [1.65f32, 2.6, 3.3, 4.1, 4.8, 5.5]
     for mark in marks {
-        if old < mark && g[0] >= mark { note(mut s,5,(mark*1.52+0.5).to_u32(),0.0) }
+        if old_time < mark && g[W_TIME] >= mark {
+            note(mut s, .Growth, (mark * 1.52 + 0.5).to_u32(), 0.0)
+        }
     }
-    if g[8]+g[9] == 0.0 { s[28] = 0.0 }
-    if s[24] != 0.0 && g[0] >= 6.3 { s[25] = 0.0 }
-    s[26] = 1.0
-    overlay(g,mut s,g[0]-old)
+}
+
+priv fn frame(mut g: [f32], mut s: [f32], elapsed_ms: f64, now: f32) {
+    let dt = high(0.0, low(0.055, (elapsed_ms / 1000.0).to_f32()))
+    let drag = s[P_DRAG] > 0.0
+    if !drag && !locked(g, s) {
+        let x = s[P_PTR_X]
+        let y = s[P_PTR_Y]
+        pick(g, mut s, x, y, 1)
+    }
+    let hover = s[P_HIT_ID].to_i32()
+    update_hover_label(mut s, drag, hover, now)
+    let pull = compute_drag(mut g, mut s, drag, now)
+    let old = g[W_TIME]
+    let simulate = s[P_RUNNING] != 0.0 || drag || g[W_FLYING] + g[W_REGROWING] > 0.0
+        || s[P_SETTLED] == 0.0 || hover != 0 || g[W_AROUSAL] > 0.005
+    if s[P_REDUCED] != 0.0 && hover == 0 && !drag {
+        for id: u64 in 1..=N { g[slot(id) + ORG_HOVER] = 0.0 }
+    }
+    g[W_HELD] = if drag && s[P_REDUCED] == 0.0 { s[P_HIT_ID] } else { 0.0 }
+    if s[P_REDUCED] == 0.0 { approach(mut g, s) }
+    if g[W_REGROWING] > 0.0 && s[P_SOUND_ON] != 0.0 { returns(g, mut s, dt) }
+    if !simulate && s[P_SOUND_ON] != 0.0 { heartbeat_step(mut g, dt) }
+    step(mut g, if simulate { dt } else { 0.0 }, hover, pull.dx, pull.dy)
+    if s[P_REDUCED] == 0.0 {
+        traces(mut g, mut s, dt)
+        if g[W_FLYING] > 0.0 { breakup(mut g, mut s, dt) }
+    }
+    emit_growth_cues(g, mut s, old)
+    if g[W_FLYING] + g[W_REGROWING] == 0.0 { s[P_MELODY] = 0.0 }
+    if s[P_REDUCED] != 0.0 && g[W_TIME] >= 6.3 { s[P_RUNNING] = 0.0 }
+    s[P_SETTLED] = 1.0
+    overlay(g, mut s, g[W_TIME] - old)
 }
