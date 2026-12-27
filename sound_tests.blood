@@ -1,0 +1,95 @@
+namespace rose
+
+@budget(max_heap_allocs: 0)
+priv fn synth_zero_alloc(mut pcm: [f32], voice: u32, pitch: u32, rate: u32) -> u32 {
+    samples(mut pcm, voice, pitch, rate)
+}
+
+test "all voices synthesize finite non-clipping audible pcm" {
+    let pcm = Vec.filled(3 * 48000, 0.0f32)
+    let rates = [44100u32, 48000]
+    for rate in rates {
+        for voice: u32 in 0..=13 {
+            let len = samples(mut pcm, voice, 5, rate)
+            assert len > 0 && len.to_u64() <= pcm.len()
+            if voice == 0 { assert len == 4320 }
+            if voice == 1 { assert len == (rate.to_f64() * 0.485).to_u32() }
+            let peak: f32 = 0.0
+            for i: u64 in 0..len.to_u64() {
+                let sample = pcm[i]
+                assert sample.is_finite()
+                let a = sample.abs()
+                assert a < 1.0
+                if a > peak { peak = a }
+            }
+            assert peak > 0.01
+        }
+    }
+}
+
+test "pcm synthesis property across voices and pitches" {
+    let pcm = Vec.filled(3 * 24000, 0.0f32)
+    verify.property(.{ seed: 201, trials: 40, name: "pcm_voice_pitch" }) { mut t =>
+        let voice = t.pick(14).to_u32()
+        let pitch = t.pick(11).to_u32()
+        let len = samples(mut pcm, voice, pitch, 24000)
+        if len == 0 || len.to_u64() > pcm.len() { return false }
+        let peak: f32 = 0.0
+        for i: u64 in 0..len.to_u64() {
+            let v = pcm[i]
+            if !v.is_finite() || v.abs() >= 1.0 { return false }
+            if v.abs() > peak { peak = v.abs() }
+        }
+        peak > 0.01
+    }
+}
+
+test "pcm rejects invalid arguments and short buffers without trapping" {
+    let pcm = Vec.filled(8192, 0.0f32)
+    assert samples(mut pcm, 14, 0, 48000) == 0
+    assert samples(mut pcm, 999, 0, 48000) == 0
+    assert samples(mut pcm, 2, 11, 48000) == 0
+    assert samples(mut pcm, 1, 0, 0) == 0
+    assert samples(mut pcm, 11, 0, 0) == 0
+    assert samples(mut pcm, 2, 0, 0) == 0
+    let short = [0.0f32; 16]
+    assert samples(mut short, 0, 0, 24000) == 0
+    assert samples(mut short, 1, 0, 48000) == 0
+    assert samples(mut short, 2, 0, 48000) == 0
+    assert samples(mut short, 11, 0, 48000) == 0
+}
+
+test "pan stays bounded and audio queue respects mute and capacity" {
+    let s = Vec.filled(PLAYER_LEN, 0.0f32)
+    place(mut s, 1200.0, 880.0)
+    verify.property(.{ seed: 202, trials: 200, name: "pan_bounds" }) { mut t =>
+        let col = t.int_span(-100, 350).to_f32()
+        let p = pan(s, col)
+        p.is_finite() && p >= -0.75 && p <= 0.75
+    }
+
+    // Muted player must never enqueue sounds.
+    s[P_SOUND_ON] = 0.0
+    s[P_SOUND_LEN] = 0.0
+    note(mut s, .Heartbeat, 0, 0.0)
+    assert s[P_SOUND_LEN] == 0.0
+
+    // Enabled player caps at SOUND_CAP (32).
+    set_sound(mut s, 1)
+    assert s[P_SOUND_LEN] == 2.0
+    for _ in 0..50 { note(mut s, .Brush, 4, 0.0) }
+    assert s[P_SOUND_LEN] == SOUND_CAP.to_f32()
+
+    // Short slice guard on rose_sound.
+    let tiny = [0.0f32; 8]
+    export_sound(mut tiny, 1)
+    assert tiny[0] == 0.0
+}
+
+test "pcm synthesis performs zero heap allocations" {
+    let pcm = Vec.filled(3 * 24000, 0.0f32)
+    assert synth_zero_alloc(mut pcm, 0, 0, 24000) == 4320
+    assert synth_zero_alloc(mut pcm, 1, 0, 24000) == 11640
+    assert synth_zero_alloc(mut pcm, 7, 3, 24000) > 0
+    assert synth_zero_alloc(mut pcm, 11, 0, 24000) > 0
+}

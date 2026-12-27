@@ -1,0 +1,74 @@
+namespace rose
+
+@budget(max_heap_allocs: 0)
+priv fn paint_zero_alloc(mut g: [f32], tiles: [u32], mut frame: [u32], mut cache: [u32]) {
+    paint(mut g, tiles, mut frame, mut cache)
+}
+
+test "glyph bitmaps are non-empty and fit 5x7 scanlines" {
+    for i: u64 in 0..20 {
+        let mask = glyph(i)
+        assert mask != 0
+        assert (mask >> 35) == 0
+    }
+}
+
+test "atlas and incremental dirty-rect paint match full repaint" {
+    let tiles = Vec.filled(ATLAS_LEN, 0u32)
+    atlas(mut tiles)
+    let opaque: u64 = 0
+    for px in tiles {
+        if (px >> 24) > 0 { opaque += 1 }
+    }
+    assert opaque > 10000
+
+    let g = Vec.filled(WORLD_LEN, 0.0f32)
+    let frame = Vec.filled(FRAME_LEN, 0u32)
+    let cache = Vec.filled(CELLS, 0u32)
+    init(mut g, 0xb10d, 7.0)
+    step(mut g, 0.0, 0, 0.0, 0.0)
+    paint(mut g, tiles, mut frame, mut cache)
+    assert g[W_DIRTY_W] > 0.0 && g[W_DIRTY_H] > 0.0
+    assert g[W_DIRTY_X] + g[W_DIRTY_W] <= FRAME_W.to_f32()
+    assert g[W_DIRTY_Y] + g[W_DIRTY_H] <= FRAME_H.to_f32()
+
+    // Repeat paint with unchanged grid must report width zero.
+    paint_zero_alloc(mut g, tiles, mut frame, mut cache)
+    assert g[W_DIRTY_W] == 0.0
+
+    // Shrink back to bud: incremental dirty-rect update must match fresh full repaint.
+    init(mut g, 0xb10d, 0.0)
+    step(mut g, 0.0, 0, 0.0, 0.0)
+    paint(mut g, tiles, mut frame, mut cache)
+    assert g[W_DIRTY_W] > 0.0 && g[W_DIRTY_H] > 0.0
+
+    let fresh_frame = Vec.filled(FRAME_LEN, 0u32)
+    let fresh_cache = Vec.filled(CELLS, 0u32)
+    paint(mut g, tiles, mut fresh_frame, mut fresh_cache)
+    for i: u64 in 0..FRAME_LEN {
+        assert frame[i] == fresh_frame[i]
+    }
+}
+
+test "sprite emitter caps strictly before beads pool" {
+    let s = Vec.filled(PLAYER_LEN, 0.0f32)
+    s[BEADS] = 42.0
+    for _ in 0..40000 {
+        sprite(mut s, 16.0, 88.0, 1.0, 10.0, 20.0, 8.0, 10.0)
+    }
+    let max_sprites = (BEADS - SPRITES) / 7
+    assert s[P_SPRITE_LEN].to_u64() == max_sprites
+    assert s[BEADS] == 42.0
+}
+
+test "atlas and paint reject undersized slices safely" {
+    let tiny_tiles = [0u32; 16]
+    let tiny_frame = [0u32; 16]
+    let tiny_cache = [0u32; 16]
+    let tiny_f32 = [0.0f32; 16]
+    export_atlas(mut tiny_tiles)
+    export_paint(mut tiny_f32, tiny_tiles, mut tiny_frame, mut tiny_cache)
+    assert tiny_tiles[0] == 0
+    assert tiny_frame[0] == 0
+    assert tiny_f32[0] == 0.0
+}

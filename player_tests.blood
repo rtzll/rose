@@ -1,0 +1,225 @@
+namespace rose
+
+priv fn setup_player(reduce: i32) -> (Vec<f32>, Vec<f32>) {
+    let g = Vec.filled(WORLD_LEN, 0.0f32)
+    let s = Vec.filled(PLAYER_LEN, 0.0f32)
+    place(mut s, 1200.0, 880.0)
+    start(mut g, mut s, 0xb10d, 0, reduce, 12345)
+    (g, s)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn frame_zero_alloc(mut g: [f32], mut s: [f32]) {
+    frame(mut g, mut s, 16.0, 100.0)
+}
+
+test "grain rng stays strictly in (0, 1) and never sticks at zero" {
+    let g = Vec.filled(WORLD_LEN, 0.0f32)
+    let s = Vec.filled(PLAYER_LEN, 0.0f32)
+    place(mut s, 1200.0, 880.0)
+
+    let edge_entropies = [0u32, 1, 2147483646, 2147483647, 0xFFFF_FFFF]
+    for e in edge_entropies {
+        start(mut g, mut s, 0xb10d, 0, 1, e)
+        let a = grain(mut s)
+        let b = grain(mut s)
+        assert a > 0.0 && a < 1.0
+        assert b > 0.0 && b < 1.0
+        assert a != b
+    }
+
+    verify.property(.{ seed: 401, trials: 150, name: "grain_nonzero" }) { mut t =>
+        let e = (t.draw<u32>() % 2147483646) + 1
+        s[P_RNG_LO] = (e % 65536).to_f32()
+        s[P_RNG_HI] = (e / 65536).to_f32()
+        let a = grain(mut s)
+        let b = grain(mut s)
+        a.is_finite() && b.is_finite() && a > 0.0 && a < 1.0 && b > 0.0 && b < 1.0 && a != b
+    }
+}
+
+test "dwell label timing, cancel safety, pinch guard and reduced motion" {
+    // Calling place before start must produce positive cell dimensions.
+    let s0 = Vec.filled(PLAYER_LEN, 0.0f32)
+    export_place(mut s0, 1200.0, 880.0)
+    assert s0[P_CELL_W] > 0.0 && s0[P_ROW_H] > 0.0
+
+    let (g, s) = setup_player(0)
+    for i in 0..96 { frame(mut g, mut s, 50.0, (i * 50).to_f32()) }
+
+    // PinchMove before PinchStart must not produce NaN or alter zoom.
+    input(mut g, mut s, 7, 200.0, 0.0, 0.0, 0)
+    assert s[P_ZOOM] == 1.0 && s[P_ZOOM].is_finite()
+
+    // Hover dwell: 0 at 179ms, 0.5 at 230ms, 1.0 at 280ms.
+    input(mut g, mut s, 2, 800.0, 250.0, 990.0, 0)
+    frame(mut g, mut s, 16.0, 1000.0)
+    assert s[P_HOVER] > 0.0 && s[P_LABEL_ALPHA] == 0.0
+    frame(mut g, mut s, 16.0, 1179.0)
+    assert s[P_LABEL_ALPHA] == 0.0
+    frame(mut g, mut s, 16.0, 1230.0)
+    assert (s[P_LABEL_ALPHA] - 0.5).abs() < 0.0001
+    frame(mut g, mut s, 16.0, 1280.0)
+    assert s[P_LABEL_ALPHA] == 1.0
+
+    // Leave clears hover and label number cleanly (never reading slot(0)).
+    input(mut g, mut s, 5, 0.0, 0.0, 1290.0, 0)
+    frame(mut g, mut s, 16.0, 1300.0)
+    assert s[P_HOVER] == 0.0 && s[P_LABEL_NUM] == 0.0
+
+    // Press, pull, cancel: clears tension without plucking.
+    input(mut g, mut s, 1, 400.0, 250.0, 1400.0, 0)
+    input(mut g, mut s, 2, 520.0, 310.0, 1500.0, 0)
+    frame(mut g, mut s, 16.0, 1516.0)
+    assert s[P_TENSION] > 0.0
+    input(mut g, mut s, 4, 520.0, 310.0, 1530.0, 0)
+    frame(mut g, mut s, 16.0, 1546.0)
+    assert g[W_TENSION] == 0.0 && s[P_TENSION] == 0.0 && g[W_FLYING] == 0.0
+
+    // Reduced motion keeps trace still while heartbeat audio ticks.
+    start(mut g, mut s, 0xb10d, 0, 1, 12345)
+    set_sound(mut s, 1)
+    s[P_SOUND_LEN] = 0.0
+    let still_time = g[W_TIME]
+    let still_peak = s[PULSE + 20]
+    for i in 0..25 { frame(mut g, mut s, 50.0, (i * 50).to_f32()) }
+    assert g[W_TIME] == still_time
+    assert g[W_CONTRACT] == 0.0
+    assert s[PULSE + 20] == still_peak
+    assert s[P_SOUND_LEN] == 1.0
+    assert s[SOUNDS] == voice_to_u32(.Heartbeat).to_f32()
+}
+
+// Exhaustive state-space model of a single organ's attachment/flight/regrowth lifecycle.
+@derive(Copy, Eq, Hash)
+priv enum OrganPhase {
+    Attached
+    Flying
+    Regrowing
+}
+
+@derive(Copy, Eq, Hash)
+priv struct OrganState {
+    phase: OrganPhase
+    serial: u64
+}
+
+@derive(Copy, Eq)
+priv enum OrganAction {
+    Pluck
+    FinishFlight
+    FinishRegrowth
+}
+
+@derive(Copy)
+priv struct OrganModel { max_serial: u64 }
+
+impl verify.Model<OrganState, OrganAction> for OrganModel {
+    fn init(_m: OrganModel, mut out: Vec<OrganState>) {
+        out.push(OrganState { phase: .Attached, serial: 1 })
+    }
+
+    fn actions(m: OrganModel, s: OrganState, mut out: Vec<OrganAction>) {
+        match s.phase {
+            .Attached => { if s.serial < m.max_serial { out.push(.Pluck) } }
+            .Flying => out.push(.FinishFlight)
+            .Regrowing => out.push(.FinishRegrowth)
+        }
+    }
+
+    fn step(_m: OrganModel, s: OrganState, a: OrganAction) -> Option<OrganState> {
+        match (s.phase, a) {
+            (.Attached, .Pluck) => .Some(OrganState { phase: .Flying, serial: s.serial })
+            (.Flying, .FinishFlight) => .Some(OrganState { phase: .Regrowing, serial: s.serial + 1 })
+            (.Regrowing, .FinishRegrowth) => .Some(OrganState { phase: .Attached, serial: s.serial })
+            _ => .None
+        }
+    }
+
+    fn check(m: OrganModel, s: OrganState, mut broken: Vec<verify.FailureId>) {
+        if s.serial == 0 || s.serial > m.max_serial {
+            broken.push(verify.FailureId.invariant("organ", .Custom("serial out of bounds")))
+        }
+    }
+}
+
+impl verify.Named<OrganAction> for OrganModel {
+    fn action_name(_m: OrganModel, a: OrganAction) -> str {
+        match a {
+            .Pluck => "pluck"
+            .FinishFlight => "finish_flight"
+            .FinishRegrowth => "finish_regrowth"
+        }
+    }
+}
+
+test "organ lifecycle model exhaustively proves serial and phase invariants" {
+    let sp = verify.spec<OrganModel, OrganState, OrganAction>(OrganModel { max_serial: 4 })
+    let space = sp.explore(.{})
+    assert space.is_exhausted()
+    assert space.states_len() == 10
+}
+
+test "randomized player interaction simulation preserves invariants" {
+    let proof = verify.simulate(
+        "player_invariants",
+        .{ seed: 42, trials: 12, max_steps: 18 },
+    ) { mut t, mut rt =>
+        let reduce = t.pick(2).to_i32()
+        let (g, s) = setup_player(reduce)
+        let now: f32 = 0.0
+        let max_sprites = ((BEADS - SPRITES) / 7).to_f32()
+        for _ in 0..18 {
+            let op = t.pick(11)
+            let x = t.int_span(-50, 1250).to_f32()
+            let y = t.int_span(-50, 920).to_f32()
+            now += (t.pick(60) + 1).to_f32()
+            match op {
+                0 => input(mut g, mut s, 1, x, y, now, t.pick(2).to_i32())
+                1 => input(mut g, mut s, 2, x, y, now, t.pick(2).to_i32())
+                2 => input(mut g, mut s, 3, x, y, now, t.pick(2).to_i32())
+                3 => input(mut g, mut s, 4, x, y, now, 0)
+                4 => input(mut g, mut s, 5, x, y, now, 0)
+                5 => input(mut g, mut s, 6, high(1.0, x.abs()), y, now, 1)
+                6 => input(mut g, mut s, 7, high(1.0, x.abs()), y, now, 1)
+                7 => input(mut g, mut s, 8, 0.0, t.int_span(-240, 240).to_f32(), now, 0)
+                8 => input(mut g, mut s, 9, 0.0, 0.0, now, 0)
+                9 => input(mut g, mut s, 10, 0.0, 0.0, now, 0)
+                _ => set_sound(mut s, t.pick(2).to_i32())
+            }
+            let dt_ms = (t.pick(55) + 1).to_f64()
+            frame(mut g, mut s, dt_ms, now)
+            rt.sometimes("plucked", g[W_FLYING] > 0.0)
+            rt.sometimes("zoomed", s[P_ZOOM] != 1.0)
+            if !s[P_ZOOM].is_finite() || s[P_ZOOM] < 0.65 || s[P_ZOOM] > 2.6 {
+                return verify.Check.fail("frame", .Custom("zoom_bounds"), "zoom escaped [0.65, 2.6]")
+            }
+            if s[P_SOUND_LEN] < 0.0 || s[P_SOUND_LEN] > SOUND_CAP.to_f32() {
+                return verify.Check.fail("frame", .Custom("sound_cap"), "sound queue out of bounds")
+            }
+            if s[P_SOUND_ON] == 0.0 && s[P_SOUND_LEN] > 0.0 {
+                return verify.Check.fail("frame", .Custom("mute_leak"), "muted player queued sound")
+            }
+            if s[P_SPRITE_LEN] < 0.0 || s[P_SPRITE_LEN] > max_sprites {
+                return verify.Check.fail("frame", .Custom("sprite_cap"), "sprite count overflowed")
+            }
+            if reduce != 0 && s[P_SPRITE_LEN] > 0.0 {
+                return verify.Check.fail("frame", .Custom("reduced_sprites"), "reduced motion emitted sprites")
+            }
+            if !g[W_TIME].is_finite() || !g[W_WIND].is_finite() || !s[P_TENSION].is_finite() {
+                return verify.Check.fail("frame", .Custom("non_finite"), "non-finite state float")
+            }
+            // Clear consumed audio queue just like the JS host does each frame.
+            s[P_SOUND_LEN] = 0.0
+        }
+        .Pass
+    }
+    proof.assert_ok()
+}
+
+test "frame hot path performs zero heap allocations" {
+    let (g, s) = setup_player(0)
+    frame(mut g, mut s, 16.0, 16.0)
+    frame_zero_alloc(mut g, mut s)
+    assert g[W_TIME] > 2.45
+}

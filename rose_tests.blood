@@ -1,0 +1,130 @@
+namespace rose
+
+priv fn new_world() -> Vec<f32> { Vec.filled(WORLD_LEN, 0.0f32) }
+
+@budget(max_heap_allocs: 0)
+priv fn step_zero_alloc(mut g: [f32]) {
+    step(mut g, 0.016, 1, 12.0, -6.0)
+}
+
+test "noise stays finite and strictly below one" {
+    let edges = [0u32, 1, 42, 0xFFFF_FF7F, 0xFFFF_FF80, 0xFFFF_FFFE, 0xFFFF_FFFF]
+    for n in edges {
+        let v = noise(n)
+        assert v.is_finite()
+        assert v >= 0.0 && v < 1.0
+    }
+    verify.property(.{ seed: 101, trials: 500, name: "noise_range" }) { mut t =>
+        let v = noise(t.draw<u32>())
+        v.is_finite() && v >= 0.0 && v < 1.0
+    }
+}
+
+test "smooth and clamp stay bounded and monotonic" {
+    verify.property(.{ seed: 102, trials: 300, name: "smooth_monotonic" }) { mut t =>
+        let a = t.int_span(-500, 500).to_f32() / 100.0
+        let b = t.int_span(-500, 500).to_f32() / 100.0
+        let lo = low(a, b)
+        let hi = high(a, b)
+        let c0 = clamp(lo)
+        let c1 = clamp(hi)
+        let s0 = smooth(lo)
+        let s1 = smooth(hi)
+        c0 >= 0.0 && c1 <= 1.0 && c0 <= c1 && s0 >= 0.0 && s1 <= 1.0 && s0 <= s1
+    }
+}
+
+test "seeded bloom preserves grid invariants and determinism" (seed: u64) {
+    let g1 = new_world()
+    let g2 = new_world()
+    let s = (seed * 7919 + 0xb10d).to_u32()
+    init(mut g1, s, 7.0)
+    step(mut g1, 0.0, 0, 0.0, 0.0)
+    init(mut g2, s, 7.0)
+    step(mut g2, 0.0, 0, 0.0, 0.0)
+
+    let visible: u64 = 0
+    for i: u64 in 0..WORLD_LEN {
+        assert g1[i].is_finite()
+        assert g1[i].to_bits() == g2[i].to_bits()
+    }
+    for k: u64 in 0..CELLS {
+        let at = BASE + k * STRIDE
+        if g1[at + CELL_DEPTH] < VISIBLE_DEPTH { continue }
+        visible += 1
+        let glyph_id = g1[at + CELL_GLYPH]
+        let pal = g1[at + CELL_PALETTE]
+        let val = g1[at + CELL_VALUE]
+        let id = g1[at + CELL_ORGAN]
+        assert glyph_id >= 0.0 && glyph_id < 20.0 && glyph_id.floor() == glyph_id
+        assert pal >= 0.0 && pal < 9.0 && pal.floor() == pal
+        assert val >= 0.0 && val <= 1.0
+        assert id >= 0.0 && id <= N.to_f32()
+        if id == 0.0 || id > PETALS.to_f32() { assert pal >= 6.0 }
+    }
+    assert visible > 500
+}
+
+test "all thirty petals pluck simultaneously and regrow with distinct serials" {
+    let g = new_world()
+    init(mut g, 0xb10d, 7.0)
+    step(mut g, 0.0, 0, 0.0, 0.0)
+
+    for _ in 0..PETALS {
+        let found = false
+        for k: u64 in 0..CELLS {
+            let at = BASE + k * STRIDE
+            let id = g[at + CELL_ORGAN]
+            if g[at + CELL_DEPTH] < VISIBLE_DEPTH || id < 1.0 || id > PETALS.to_f32() { continue }
+            let col = (k % COLS_U64).to_i32()
+            let row = (k / COLS_U64).to_i32()
+            let depth = g[at + CELL_DEPTH]
+            let u = g[at + CELL_U]
+            assert pluck(mut g, id.to_i32(), col, row, depth, u, 40.0, -20.0) == 1
+            assert pluck(mut g, id.to_i32(), col, row, depth, u, 40.0, -20.0) == 0
+            found = true
+            break
+        }
+        assert found
+        step(mut g, 0.05, 0, 0.0, 0.0)
+    }
+    assert g[W_FLYING] == 30.0
+
+    for _ in 0..115 {
+        step(mut g, 0.05, 0, 0.0, 0.0)
+        for k: u64 in 0..CELLS {
+            let at = BASE + k * STRIDE
+            if g[at + CELL_DEPTH] < VISIBLE_DEPTH { continue }
+            let id = g[at + CELL_ORGAN]
+            // A detached petal turns into droplets and must never fall as a mesh.
+            assert id >= 0.0 || id < -30.0
+        }
+    }
+    assert g[W_FLYING] == 0.0
+    assert g[W_REGROWING] == 0.0
+    assert g[W_PETAL_SERIAL] == 60.0
+
+    let seen = [false; 61]
+    for id: u64 in 1..=PETALS {
+        let serial = g[slot(id) + ORG_SERIAL].to_u64()
+        assert serial >= 31 && serial <= 60
+        assert !seen[serial]
+        seen[serial] = true
+    }
+}
+
+test "ffi world exports reject undersized slices safely" {
+    let tiny = [0.0f32; 16]
+    export_init(mut tiny, 0xb10d, 7.0)
+    export_step(mut tiny, 0.05, 0, 0.0, 0.0)
+    assert export_pluck(mut tiny, 1, 10, 10, 0.0, 0.5, 0.0, 0.0) == 0
+    assert tiny[0] == 0.0
+}
+
+test "step hot path performs zero heap allocations" {
+    let g = new_world()
+    init(mut g, 0xb10d, 7.0)
+    step(mut g, 0.0, 0, 0.0, 0.0)
+    step_zero_alloc(mut g)
+    assert g[W_TIME] > 7.0
+}
