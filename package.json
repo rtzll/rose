@@ -20,5 +20,8 @@
     "@gfx/zopfli": "1.0.15",
     "cf": "1.2.0",
     "playwright": "1.66.1"
+  },
+  "overrides": {
+    "ws": "8.23.4"
   }
 }
