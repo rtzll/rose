@@ -41,15 +41,18 @@ Open `dist/index.html` directly for offline play. For browsers without `Decompre
 
 ### Change the flower
 
-Edit the Blood sources below, then run the following from the project directory with [Blood](https://github.com/anomalyco/blood) 0.0.25, LLVM and LLD 22 on your PATH.
+Use [Blood](https://github.com/anomalyco/blood) 0.0.28. On macOS, keep Apple Clang first on `PATH` for native tests. Only `./build.sh` needs LLVM and LLD 22 on `PATH`; on Apple Silicon it finds Homebrew’s installations automatically.
+
+After editing the Blood sources, run these commands from the project directory:
 
 ```sh
+blood pkg fetch
 blood test
 ./build.sh
 node test.mjs
 ```
 
-This compiles for `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds the page. The build script also checks the Homebrew locations for LLVM and LLD 22 on Apple Silicon.
+The build targets `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds the page.
 
 ## How it grows
 
@@ -101,7 +104,7 @@ Native Blood tests ([rose_tests.blood](rose_tests.blood), [sound_tests.blood](so
 
 ## Benchmark
 
-The full player is **about 32 KB** with Zstandard compression. [See frame times, heartbeat timing and download sizes](docs/benchmark.md).
+The complete production page is **about 33 KB** with Zstandard compression. [See frame times, heartbeat timing and download sizes from earlier builds](docs/benchmark.md).
 
 ## Capture the artwork
 
