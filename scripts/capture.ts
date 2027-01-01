@@ -2,9 +2,15 @@ import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+declare global {
+  interface Window {
+    renderFrame: FrameRequestCallback;
+  }
+}
+
 // Drive the shipped player one refresh at a time. No assets, remote fonts or
 // network services are needed once the local browser has been installed.
-export async function capture(width, height, deviceScaleFactor = 1) {
+export async function capture(width: number, height: number, deviceScaleFactor = 1) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   page.on('pageerror', (e) => {

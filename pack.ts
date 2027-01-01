@@ -6,6 +6,7 @@ import {
   existsSync,
 } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import { stripTypeScriptTypes } from 'node:module';
 
 const wasm = read('rose.wasm');
 const mod = new WebAssembly.Module(wasm);
@@ -20,16 +21,17 @@ const packed = production
   ? Buffer.from(await (await import('@gfx/zopfli')).gzipAsync(wasm, { numiterations: 5 }))
   : gzipSync(wasm, { level: 9 });
 const js = 'const roseModule = "' + packed.toString('base64') + '";';
+// Keep a classic script: the capture tools drive its top-level bindings.
+const garden = stripTypeScriptTypes(read('garden.ts', 'utf8'), { mode: 'strip' });
 // Keep license notices with the single-file build when it travels offline.
-const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join('\n');
+const notices = [read('LICENSE', 'utf8'), read('public/THIRD_PARTY_NOTICES.txt', 'utf8')].join(
+  '\n',
+);
 const html = read('index.html', 'utf8')
   .replace('<html lang="en">', () => '<html lang="en">\n<!--\n' + notices + '\n-->')
   .replace('%ICON%', read('public/favicon.svg', 'base64'))
-  .replace('<script src="module.js"></script>', () => '<script>' + js + '</script>')
-  .replace(
-    '<script src="garden.js"></script>',
-    () => '<script>' + read('garden.js', 'utf8') + '</script>',
-  )
+  .replace('<!-- embedded Wasm -->', () => '<script>' + js + '</script>')
+  .replace('<!-- garden player -->', () => '<script>' + garden + '</script>')
   .replaceAll('%SITE%', origin);
 mkdirSync('dist', { recursive: true });
 // Only browsers without native gzip decoding request this copy.

@@ -1,0 +1,5 @@
+{
+  "singleQuote": true,
+  "sortPackageJson": false,
+  "ignorePatterns": ["public/**", "docs/**", "README.md", "index.html"]
+}

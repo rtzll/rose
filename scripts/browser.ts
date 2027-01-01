@@ -1,28 +1,45 @@
-import { chromium, webkit } from 'playwright';
+import { chromium, webkit, type Browser, type Page } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
+declare global {
+  interface Window {
+    splashes: number;
+    label?: string;
+    paintedDrops: number;
+  }
+}
+
 const url = pathToFileURL(resolve('dist/index.html')).href;
-const errors = [];
+const errors: string[] = [];
 const site = new URL(process.env.SITE_URL || 'https://rose.christianrotzoll.com/').origin + '/';
 assert.deepEqual(readFileSync('dist/rose.wasm'), readFileSync('rose.wasm'));
 
 // Serve the actual build at a nested path without contacting a live site.
-async function checkLoader(browser, mode) {
+const modes = ['native', 'missing', 'unsupported'] as const;
+async function checkLoader(browser: Browser, mode: (typeof modes)[number]) {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
-  const requests = [];
+  const requests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript((mode) => {
-    if (mode === 'missing') window.DecompressionStream = undefined;
-    if (mode === 'unsupported') window.DecompressionStream = class {
-      constructor() { throw new TypeError('Unsupported compression format'); }
-    };
+    if (mode === 'missing') Reflect.set(window, 'DecompressionStream', undefined);
+    if (mode === 'unsupported')
+      Reflect.set(
+        window,
+        'DecompressionStream',
+        class {
+          constructor() {
+            throw new TypeError('Unsupported compression format');
+          }
+        },
+      );
   }, mode);
   await page.route('**/*', (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/demo/') return route.fulfill({ path: 'dist/index.html', contentType: 'text/html' });
+    if (path === '/demo/')
+      return route.fulfill({ path: 'dist/index.html', contentType: 'text/html' });
     if (path === '/demo/rose.wasm') {
       requests.push(path);
       return route.fulfill({ path: 'dist/rose.wasm', contentType: 'application/wasm' });
@@ -31,6 +48,7 @@ async function checkLoader(browser, mode) {
   });
   await page.goto('https://rose.test/demo/?seed=FF35');
   await page.waitForFunction(() => typeof grid !== 'undefined' && grid?.[0] >= 7);
+  assert.equal(await page.evaluate(() => seed), 0xff35);
   assert.deepEqual(requests, mode === 'native' ? [] : ['/demo/rose.wasm']);
   await page.keyboard.press('Space');
   await page.waitForFunction(() => grid[8] === 1);
@@ -40,7 +58,7 @@ async function checkLoader(browser, mode) {
 for (const [file, height] of [
   ['og.png', 630],
   ['og-x.png', 600],
-]) {
+] as const) {
   const bytes = readFileSync('dist/' + file);
   assert.equal(bytes.readUInt32BE(16), 1200);
   assert.equal(bytes.readUInt32BE(20), height);
@@ -50,7 +68,7 @@ for (const [file, height] of [
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    for (const mode of ['native', 'missing', 'unsupported']) await checkLoader(browser, mode);
+    for (const mode of modes) await checkLoader(browser, mode);
     console.log(engine.name(), 'passed embedded and fallback Wasm loading.');
     const page = await browser.newPage({
       viewport: { width: 1200, height: 880 },
@@ -59,6 +77,8 @@ for (const engine of [chromium, webkit]) {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(url);
     await page.waitForFunction(() => typeof grid !== 'undefined' && grid?.[0] >= 7);
+    assert.equal(await page.evaluate(() => seed), 0xb10d);
+    assert.equal(await page.locator('#sound').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.getByText('Click a petal to pluck it').count(), 0);
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), site);
     assert.equal(
@@ -97,10 +117,11 @@ for (const engine of [chromium, webkit]) {
     await page.keyboard.press('0');
     await page.waitForFunction(() => s[2] === 1);
     await page.click('#sound');
-    await page.waitForFunction(() => audio.state === 'running');
-    const locate = (pg, id) =>
+    await page.waitForFunction(() => audio?.state === 'running');
+    assert.equal(await page.locator('#sound').getAttribute('aria-pressed'), 'true');
+    const locate = (pg: Page, id: number) =>
       pg.evaluate((id) => {
-        const points = [];
+        const points: [x: number, y: number, u: number][] = [];
         for (let i = BASE, k = 0; i < gridEnd; i += S, k++) {
           if (grid[i] > -950 && grid[i + 4] === id)
             points.push([
@@ -109,11 +130,13 @@ for (const engine of [chromium, webkit]) {
               grid[i + 5],
             ]);
         }
+        if (!points.length) throw Error('Missing target ' + id);
         points.sort((a, b) => a[2] - b[2]);
         return points[Math.floor(points.length * 0.68)];
       }, id);
     await page.evaluate(() => {
       window.splashes = 0;
+      // oxlint-disable-next-line typescript/unbound-method -- apply forwards the actual source node.
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         if (this.buffer === clips.get(0)) window.splashes++;
@@ -129,7 +152,7 @@ for (const engine of [chromium, webkit]) {
       [28, 'PETAL 31'],
       [33, 'LEAF 06'],
       [36, 'THORN 06'],
-    ];
+    ] as const;
     for (const [id] of parts) {
       const [x, y] = await locate(page, id);
       await page.mouse.move(x, y);
@@ -148,6 +171,7 @@ for (const engine of [chromium, webkit]) {
       await page.waitForFunction((expected) => window.label === expected, label);
     }
     await page.click('#sound');
+    assert.equal(await page.locator('#sound').getAttribute('aria-pressed'), 'false');
     const [mutedX, mutedY] = await locate(page, 28);
     await page.mouse.move(mutedX, mutedY);
     await page.mouse.down();
@@ -169,9 +193,9 @@ for (const engine of [chromium, webkit]) {
     await mobile.evaluate(() => {
       const paint = ui.drawImage.bind(ui);
       window.paintedDrops = 0;
-      ui.drawImage = (...args) => {
+      ui.drawImage = (...args: [CanvasImageSource, ...number[]]) => {
         if (args[0] === atlas) window.paintedDrops++;
-        paint(...args);
+        Reflect.apply(paint, ui, args);
       };
     });
     const [px, py] = await locate(mobile, 28);
@@ -181,7 +205,10 @@ for (const engine of [chromium, webkit]) {
     await mobile.touchscreen.tap(x - 4, y + 2);
     await mobile.waitForFunction(() => grid[32 + 24 * 36] >= 0);
     assert.deepEqual(errors, []);
-    console.log(engine.name(), 'passed social cards, audio, plucking, regrowth and touch splatter.');
+    console.log(
+      engine.name(),
+      'passed social cards, audio, plucking, regrowth and touch splatter.',
+    );
   } finally {
     await browser.close();
   }

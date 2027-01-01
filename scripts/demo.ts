@@ -1,15 +1,24 @@
-import { capture } from './capture.mjs';
+import { capture } from './capture.ts';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+declare global {
+  interface Window {
+    frame(index: number): void;
+    renderAudio(): Promise<string>;
+  }
+}
+
 const fps = 30,
   intro = 2.5,
   seconds = intro + 10.5;
 const dir = mkdtempSync(join(tmpdir(), 'rose-film-'));
-const ffmpeg = (...args) =>
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
+const ffmpeg = (...args: string[]) =>
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+    stdio: 'inherit',
+  });
 mkdirSync('docs', { recursive: true });
 const { page, browser } = await capture(864, 1080, 1.25);
 try {
@@ -18,7 +27,7 @@ try {
       // Schedule the player's notes, splatter and heartbeat against the film clock.
       const offline = new OfflineAudioContext(2, 48000 * seconds, 48000);
       let time = 0;
-      window.AudioContext = class {
+      class FilmAudio {
         get sampleRate() {
           return offline.sampleRate;
         }
@@ -28,7 +37,7 @@ try {
         get destination() {
           return offline.destination;
         }
-        createBuffer(...args) {
+        createBuffer(...args: Parameters<BaseAudioContext['createBuffer']>) {
           return offline.createBuffer(...args);
         }
         createBufferSource() {
@@ -44,11 +53,12 @@ try {
           return offline.createDelay();
         }
         resume() {}
-      };
+      }
+      if (!Reflect.set(window, 'AudioContext', FilmAudio)) throw Error('Cannot install film clock');
       // Start on the same living bud visitors see and grow at the normal rate.
       previous = 0;
       toggle();
-      document.querySelector('#sound').style.display = 'none';
+      sound.style.display = 'none';
       const paint = ui.fillText.bind(ui);
       // Enlarge type for the recording, retaining the player's own hover fade.
       ui.fillText = (label, x, y) => {
@@ -59,7 +69,8 @@ try {
 
       // Approach, arrive, press frame, part, and preferred point on its surface.
       // Pull the first petal slowly, then use stationary clicks for the rapid burst.
-      const marks = [
+      type Point = [x: number, y: number];
+      const marks: [start: number, arrive: number, press: number | null, id: number, ...Point][] = [
         [2, 14, 28, 39, 472, 744],
         [35, 46, 60, 33, 637, 681],
         // Brush back across the bloom, then hover and hold the first petal.
@@ -77,14 +88,14 @@ try {
       ];
       let x = 227,
         y = 846,
-        from,
-        to,
-        click,
+        from: Point,
+        to: Point,
+        click: { x: number; y: number; frame?: number } | undefined,
         peak = 0,
         clicks = 0;
-      function spot(id, tx, ty) {
+      function spot(id: number, tx: number, ty: number): Point {
         if (!id) return [tx, ty];
-        let best,
+        let best: Point | undefined,
           distance = Infinity;
         for (let i = BASE, k = 0; i < gridEnd; i += S, k++) {
           if (grid[i] <= -950 || grid[i + 4] !== id) continue;
@@ -100,9 +111,10 @@ try {
         return best;
       }
 
-      function pointer(type) {
-        stage['onpointer' + type]({
+      function send(type: 'move' | 'down' | 'up') {
+        pointer({
           type: 'pointer' + type,
+          isTrusted: false,
           x,
           y,
           pointerId: 1,
@@ -127,28 +139,30 @@ try {
             const arc = Math.sin(Math.PI * t) * (arrive - start);
             x = from[0] + (to[0] - from[0]) * t + arc * 0.55;
             y = from[1] + (to[1] - from[1]) * t - arc * 1.3;
-            pointer('move');
+            send('move');
           }
           if (press === null) continue;
           if (i === press) {
             if ((id === 28 || id > 30) && (s[9] !== id || s[39] < 1))
               throw Error('Label did not settle on ' + id);
-            pointer('down');
+            send('down');
             if (s[12] !== id) throw Error('Missed ' + id + ' at frame ' + i);
             click = { x, y };
           }
           const held = i - press;
           if (id === 28 && held > 0 && held <= 17) {
-            const pull = 0.5 - 0.5 * Math.cos(Math.PI * held / 17);
+            if (!click) throw Error('Pull without press');
+            const pull = 0.5 - 0.5 * Math.cos((Math.PI * held) / 17);
             x = click.x + 82 * pull;
             y = click.y - 36 * pull;
-            pointer('move');
+            send('move');
           }
           if (held === (id === 28 ? 20 : id > 30 ? 5 : 2)) {
+            if (!click) throw Error('Release without press');
             if (id === 28) {
               if (s[42] < 0.65 || s[12] !== id) throw Error('Missing elastic pull');
             } else if (x !== click.x || y !== click.y) throw Error('Unexpected drag');
-            pointer('up');
+            send('up');
             click = { x, y, frame: i };
             if (grid[32 + 24 * id] !== 0) throw Error('Missed release');
             clicks++;
@@ -158,7 +172,8 @@ try {
         window.renderFrame(((frame + 1) * 1000) / fps);
         peak = Math.max(peak, s[34]);
         if (i === 195 && grid[23] < 0.5) throw Error('Missing rapid-pluck flinch');
-        if (i === 301 && (s[9] !== 28 || s[37] !== 31 || s[39] < 1)) throw Error('Missing petal 31');
+        if (i === 301 && (s[9] !== 28 || s[37] !== 31 || s[39] < 1))
+          throw Error('Missing petal 31');
         // A brief recording-only ring marks the release point.
         if (click?.frame !== undefined && i - click.frame < 9) {
           const t = (i - click.frame) / 9;

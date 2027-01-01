@@ -3,7 +3,35 @@ import { readFileSync } from 'node:fs';
 
 const mod = new WebAssembly.Module(readFileSync(new URL('rose.wasm', import.meta.url)));
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
-const e = new WebAssembly.Instance(mod).exports;
+// Check the browser's typed ABI against the actual exports, including slice lengths.
+function checkExports(exports: WebAssembly.Exports): asserts exports is RoseExports {
+  assert.ok(exports.memory instanceof WebAssembly.Memory);
+  if ('__wasm_call_ctors' in exports) assert.equal(typeof exports.__wasm_call_ctors, 'function');
+  type Functions = Omit<RoseExports, 'memory' | '__wasm_call_ctors'>;
+  const arities: { [K in keyof Functions]: Parameters<Functions[K]>['length'] } = {
+    blood_alloc: 2,
+    blood_free: 2,
+    rose_init: 4,
+    rose_step: 6,
+    rose_pluck: 9,
+    rose_place: 4,
+    rose_start: 8,
+    rose_input: 9,
+    rose_frame: 6,
+    rose_atlas: 2,
+    rose_paint: 8,
+    rose_sound: 3,
+    rose_pcm: 5,
+  };
+  for (const [name, arity] of Object.entries(arities)) {
+    const fn = exports[name];
+    assert.ok(typeof fn === 'function', name);
+    assert.equal(fn.length, arity, name);
+  }
+}
+const instance = new WebAssembly.Instance(mod);
+checkExports(instance.exports);
+const e: RoseExports = instance.exports;
 e.__wasm_call_ctors?.();
 const base = 1024,
   stride = 7,
@@ -18,21 +46,28 @@ const init = (seed = 0xb10d, start = 7) => {
   e.rose_init(p, n, seed, start);
   step(0);
 };
+type Organs = Map<number, SurfacePoint[]>;
+function pointsFor(organs: Organs, id: number) {
+  const points = organs.get(id);
+  assert.ok(points, 'Missing part ' + id);
+  return points;
+}
 function inspect() {
   assert.ok(g.every(Number.isFinite));
-  const organs = new Map();
+  const organs: Organs = new Map();
   for (let i = base, k = 0; i < gridEnd; i += stride, k++) {
     if (g[i] === -999) continue;
     assert.ok(Number.isInteger(g[i + 1]) && g[i + 1] >= 0 && g[i + 1] < 20);
     assert.ok(Number.isInteger(g[i + 2]) && g[i + 2] >= 0 && g[i + 2] < 9);
     assert.ok(g[i + 3] >= 0 && g[i + 3] <= 1);
     const id = g[i + 4];
-    if (!organs.has(id)) organs.set(id, []);
-    organs.get(id).push([id, k % 224, Math.floor(k / 224), g[i], g[i + 5]]);
+    const points = organs.get(id) ?? [];
+    points.push([id, k % 224, Math.floor(k / 224), g[i], g[i + 5]]);
+    organs.set(id, points);
   }
   return organs;
 }
-function grab(organs, leaf = false) {
+function grab(organs: Organs, leaf = false) {
   const choices = [...organs]
     .filter(([id]) => id > 0 && id <= 35 && id > 30 === leaf)
     .sort((a, b) => b[1].length - a[1].length);
@@ -45,19 +80,19 @@ for (let i = 0; i < 140; i++) step();
 const all = inspect();
 const petal = grab(all),
   leaf = grab(all, true);
-const number = (id) => g[32 + 24 * id + 19];
+const number = (id: number) => g[32 + 24 * id + 19];
 assert.equal(number(petal[0]), petal[0]);
 assert.ok(all.size > 18);
 for (let i = 0; i < 6; i++) step(0.03, petal[0], 76, 49);
-const before = inspect().get(petal[0]);
+const before = pointsFor(inspect(), petal[0]);
 assert.ok(before.length > 10);
-const pluck = (pos) => e.rose_pluck(p, n, ...pos, 80, -30);
+const pluck = (pos: SurfacePoint) => e.rose_pluck(p, n, ...pos, 80, -30);
 assert.equal(pluck(petal), 1);
 assert.equal(pluck(petal), 0);
 step(0, 0, 76, 49);
 const after = inspect();
 assert.ok(!after.has(petal[0]) && !after.has(-petal[0]));
-const spray = (id) => gridEnd + (id - 1) * drops * 6;
+const spray = (id: number) => gridEnd + (id - 1) * drops * 6;
 const first = spray(petal[0]);
 const slot = 32 + 24 * petal[0];
 assert.equal(g[first], g[slot + 3]);
@@ -107,16 +142,20 @@ for (let i = 0; i < 110; i++) {
     if (id === 0 || Math.abs(id) > 30) assert.ok(g[k + 2] >= 6);
   }
 }
-assert.deepEqual([number(petal[0]), number(other[0])].sort(), [32, 33]);
+assert.deepEqual(
+  [number(petal[0]), number(other[0])].sort((a, b) => a - b),
+  [32, 33],
+);
 assert.equal(g[13], 33);
 init();
 assert.equal(g[13], 30);
 const thorns = [36, 37, 38, 39, 40];
 const grown = inspect();
 for (const id of thorns) {
-  assert.ok(grown.get(id)?.length > 5);
+  const points = pointsFor(grown, id);
+  assert.ok(points.length > 5);
   assert.equal(number(id), id - 35);
-  const tip = grown.get(id).reduce((a, b) => (a[4] > b[4] ? a : b));
+  const tip = points.reduce((a, b) => (a[4] > b[4] ? a : b));
   assert.equal(pluck(tip), 1);
   assert.equal(pluck(tip), 0);
 }
@@ -125,8 +164,8 @@ const dropped = inspect();
 for (const id of thorns) {
   assert.ok(!dropped.has(id));
   assert.deepEqual(
-    dropped.get(-id).map((v) => v.slice(1, 3)),
-    grown.get(id).map((v) => v.slice(1, 3)),
+    pointsFor(dropped, -id).map((v) => v.slice(1, 3)),
+    pointsFor(grown, id).map((v) => v.slice(1, 3)),
   );
 }
 assert.equal(g[8], 5);
@@ -139,12 +178,12 @@ const restored = inspect();
 for (const id of thorns) {
   assert.ok(restored.has(id));
   assert.equal(number(id), id - 30);
-  assert.equal(pluck(restored.get(id)[0]), 1);
+  assert.equal(pluck(pointsFor(restored, id)[0]), 1);
 }
 init();
 // Repeated replacements of the same leaf and thorn have independent serials.
 for (const id of [31, 36, 31, 31, 36]) {
-  const points = inspect().get(id);
+  const points = pointsFor(inspect(), id);
   const previous = g.slice(13, 16);
   const index = id === 31 ? 2 : 1;
   assert.equal(pluck(points[Math.floor(points.length / 2)]), 1);
@@ -154,7 +193,7 @@ for (const id of [31, 36, 31, 31, 36]) {
   assert.equal(number(id), previous[index]);
 }
 init();
-assert.deepEqual([...g.slice(13, 16)], [30, 5, 5]);
+assert.deepEqual(Array.from(g.subarray(13, 16)), [30, 5, 5]);
 const snapshot = g.slice();
 init();
 assert.ok(snapshot.every((v, k) => v === g[k]));
@@ -184,8 +223,8 @@ console.log(
 
 // Player, renderer and voices run without a DOM, Canvas or AudioContext.
 // Allocate before taking views because memory.grow invalidates old views.
-const blocks = [];
-function block(length) {
+const blocks: Slice[] = [];
+function block(length: number): Slice {
   const address = e.blood_alloc(length * 4, 16) >>> 0;
   assert.ok(address);
   blocks.push([address, length]);
@@ -205,8 +244,9 @@ state.fill(0);
 tiles.fill(0);
 pixels.fill(0);
 e.rose_place(...player, 1200, 880);
-const start = (replay, reduced) => e.rose_start(...world, ...player, 0xb10d, replay, reduced, 12345);
-const input = (event, x = 0, y = 0, time = 0) =>
+const start = (replay: number, reduced: number) =>
+  e.rose_start(...world, ...player, 0xb10d, replay, reduced, 12345);
+const input = (event: number, x = 0, y = 0, time = 0) =>
   e.rose_input(...world, ...player, event, x, y, time, 0);
 const render = () => e.rose_paint(...world, ...atlas, ...frame, ...cache);
 start(0, 1);
@@ -254,17 +294,18 @@ assert.equal(data[22], 0, 'Reduced motion must skip the flinch');
 assert.equal(data[6], 0, 'Reduced motion must skip recoil');
 
 // Keep the viewport, seed and clock fixed across gestures.
-const advance = (frames, ms = 1000 / 60) => {
+const advance = (frames: number, ms = 1000 / 60) => {
   for (let i = 0; i < frames; i++) e.rose_frame(...world, ...player, ms, i * ms);
 };
 const openRose = () => {
   start(0, 0);
   advance(96, 50);
 };
-const spring = (offset) => Array.from({ length: 30 }, (_, j) => data[32 + (j + 1) * 24 + offset]);
+const spring = (offset: number) =>
+  Array.from({ length: 30 }, (_, j) => data[32 + (j + 1) * 24 + offset]);
 // Sample the browser clock independently of the simulation's capped time step.
 openRose();
-const labelAt = (ms) => {
+const labelAt = (ms: number) => {
   e.rose_frame(...world, ...player, 16, ms);
   return state[39];
 };
@@ -292,7 +333,10 @@ openRose();
 input(2, 490, 250);
 input(2, 690, 250);
 advance(3);
-assert.ok(spring(20).some((x) => x > 0), 'A brush should bend the petals it crosses');
+assert.ok(
+  spring(20).some((x) => x > 0),
+  'A brush should bend the petals it crosses',
+);
 assert.equal(data[8], 0);
 
 openRose();
@@ -324,7 +368,6 @@ assert.equal(data[8] + data[9], 0);
 assert.ok(data.every(Number.isFinite));
 console.log('Passed brushing, press, directional recoil, follow-through, cursor and flinch tests.');
 
-
 // A double beat has a fixed time separation even as the rate changes.
 openRose();
 e.rose_sound(...player, 1);
@@ -354,7 +397,10 @@ advance(12, 50);
 assert.ok(state[34] < 55);
 input(2, 400, 250);
 advance(4);
-assert.ok(spring(17).some((v) => v > 0), 'Approach curl');
+assert.ok(
+  spring(17).some((v) => v > 0),
+  'Approach curl',
+);
 input(2, 520, 250);
 advance(1);
 assert.ok(state[323] > 0, 'Brush mark');
@@ -380,24 +426,36 @@ advance(1);
 assert.equal(data[29] + state[42] + data[8], 0, 'Cancel releases tension without plucking');
 
 openRose();
-const particles = () => Array.from({ length: 160 }, (_, i) => 238000 + i * 8)
-  .filter((a) => state[a + 1] > 0);
+const particles = () =>
+  Array.from({ length: 160 }, (_, i) => 238000 + i * 8).filter((a) => state[a + 1] > 0);
 input(1, 800, 250);
 state[49] = 0;
 input(3, 800, 250);
 assert.ok(state[288] > 0 && voices().includes(0));
-assert.ok(particles().some((a) => state[a + 6] < 0), 'Mist');
+assert.ok(
+  particles().some((a) => state[a + 6] < 0),
+  'Mist',
+);
 advance(18);
-assert.ok(particles().some((a) => state[a + 6] === 0), 'Secondary breakup');
-assert.ok(particles().some((a) => state[a + 6] > 0), 'Adhesion to visible petal');
+assert.ok(
+  particles().some((a) => state[a + 6] === 0),
+  'Secondary breakup',
+);
+assert.ok(
+  particles().some((a) => state[a + 6] > 0),
+  'Adhesion to visible petal',
+);
 input(10);
 advance(36, 50);
 assert.equal(particles().length, 0, 'All mist and drips expire');
 state[49] = 0;
 advance(78, 50);
-const pitches = voices().flatMap((v, i) => v === 6 ? [state[161 + i * 4]] : []);
+const pitches = voices().flatMap((v, i) => (v === 6 ? [state[161 + i * 4]] : []));
 assert.deepEqual(pitches, [4, 7]);
-for (const [part, voice] of [[33, 12], [39, 11]]) {
+for (const [part, voice] of [
+  [33, 12],
+  [39, 11],
+]) {
   openRose();
   let hit = false;
   for (let k = 0; k < 224 * 180; k++) {
@@ -424,7 +482,9 @@ assert.deepEqual(state.slice(64, 126), stillTrace);
 assert.equal(data[0], stillTime);
 assert.equal(data[31], 0);
 e.rose_sound(...player, 0);
-console.log('Passed heartbeat, rest, curl, brush marks, elastic drag, stereo, droplets and melody.');
+console.log(
+  'Passed heartbeat, rest, curl, brush marks, elastic drag, stereo, droplets and melody.',
+);
 
 start(0, 0);
 e.rose_sound(...player, 1);

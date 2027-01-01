@@ -6,14 +6,16 @@
   "packageManager": "bun@1.5.0",
   "type": "module",
   "scripts": {
-    "build": "node pack.mjs",
-    "build:production": "node pack.mjs --production",
+    "build": "node pack.ts",
+    "build:production": "node pack.ts --production",
     "build:wasm": "./build.sh",
-    "test": "node test.mjs",
-    "test:browser": "node scripts/browser.mjs",
-    "bench": "node scripts/bench.mjs",
-    "cards": "node scripts/cards.mjs",
-    "demo": "node scripts/demo.mjs",
+    "fmt": "oxfmt --write .",
+    "check": "oxfmt --check . && oxlint --type-aware . && tsc --noEmit",
+    "test": "node test.ts",
+    "test:browser": "node scripts/browser.ts",
+    "bench": "node scripts/bench.ts",
+    "cards": "node scripts/cards.ts",
+    "demo": "node scripts/demo.ts",
     "deploy": "cf deploy dist"
   },
   "devDependencies": {
