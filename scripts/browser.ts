@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { launchSilent, silentPage } from './silent-browser.ts';
 
 declare global {
   interface Window {
@@ -20,7 +21,7 @@ assert.deepEqual(readFileSync('dist/rose.wasm'), readFileSync('rose.wasm'));
 // Serve the actual build at a nested path without contacting a live site.
 const modes = ['native', 'missing', 'unsupported'] as const;
 async function checkLoader(browser: Browser, mode: (typeof modes)[number]) {
-  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  const page = await silentPage(browser, { reducedMotion: 'reduce' });
   const requests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript((mode) => {
@@ -66,11 +67,11 @@ for (const [file, height] of [
 }
 
 for (const engine of [chromium, webkit]) {
-  const browser = await engine.launch();
+  const browser = await launchSilent(engine);
   try {
     for (const mode of modes) await checkLoader(browser, mode);
     console.log(engine.name(), 'passed embedded and fallback Wasm loading.');
-    const page = await browser.newPage({
+    const page = await silentPage(browser, {
       viewport: { width: 1200, height: 880 },
       reducedMotion: 'reduce',
     });
@@ -116,6 +117,14 @@ for (const engine of [chromium, webkit]) {
     await page.waitForFunction(() => s[2] > 1);
     await page.keyboard.press('0');
     await page.waitForFunction(() => s[2] === 1);
+    // Fail before enabling sound if the browser did not install the mute guard.
+    const muted = await page.evaluate(async () => {
+      const probe = new AudioContext();
+      const sink = probe.destination;
+      await probe.close();
+      return sink instanceof GainNode && sink.gain.value === 0;
+    });
+    assert.ok(muted, 'Expected a silent Web Audio destination');
     await page.click('#sound');
     await page.waitForFunction(() => audio?.state === 'running');
     assert.equal(await page.locator('#sound').getAttribute('aria-pressed'), 'true');
@@ -181,7 +190,7 @@ for (const engine of [chromium, webkit]) {
     await page.waitForFunction(() => grid[32 + 24 * 28] >= 0);
     assert.equal(await page.evaluate(() => window.splashes), 1);
     await page.close();
-    const mobile = await browser.newPage({
+    const mobile = await silentPage(browser, {
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       deviceScaleFactor: 2,

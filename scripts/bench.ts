@@ -2,6 +2,7 @@ import { chromium, webkit } from 'playwright';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mkdirSync } from 'node:fs';
+import { launchSilent, silentPage } from './silent-browser.ts';
 
 declare global {
   interface Window {
@@ -15,14 +16,14 @@ const files = process.argv.slice(2);
 if (!files.length) files.push('dist/index.html');
 const rounds = Number(process.env.ROUNDS || 3);
 const engine = process.env.ENGINE === 'webkit' ? webkit : chromium;
-const browser = await engine.launch();
+const browser = await launchSilent(engine);
 console.log(engine.name(), browser.version());
 type Scores = Record<string, number[]>;
 const scores = new Map<string, Scores>();
 try {
   for (let cycle = 0; cycle < rounds; cycle++) {
     for (const file of cycle % 2 ? [...files].reverse() : files) {
-      const page = await browser.newPage({ viewport: { width: 1200, height: 880 } });
+      const page = await silentPage(browser, { viewport: { width: 1200, height: 880 } });
       const totals: Scores = scores.get(file) ?? {};
       scores.set(file, totals);
       page.on('pageerror', (err) => {
