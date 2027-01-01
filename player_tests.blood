@@ -160,10 +160,50 @@ test "organ lifecycle model exhaustively proves serial and phase invariants" {
     assert space.states_len() == 10
 }
 
-test "randomized player interaction simulation preserves invariants" {
+@tag("fuzz")
+test "pinching and resizing keep the grid usable" (_seed: u64, mut tape: std.Tape) {
+    // Layout and pinch state live in the header, before the animation buffers.
+    let s = Vec.filled(PULSE, 0.0f32)
+    place(mut s, 390.0, 844.0)
+    zoom(mut s, 1.0)
+    for _ in 0..12 {
+        let x = tape.pick(4097).to_f32()
+        let y = tape.pick(4097).to_f32()
+        let before = s[P_ZOOM]
+        match tape.pick(3) {
+            0 => {
+                place(mut s, x, y)
+                assert s[P_ZOOM] == before
+            }
+            1 => {
+                on_pinch(mut s, true, x, y)
+                assert s[P_ZOOM] == before && s[P_PINCH] > 0.0
+            }
+            _ => {
+                on_pinch(mut s, false, x, y)
+                if s[P_PINCH] == 0.0 { assert s[P_ZOOM] == before }
+            }
+        }
+        assert s[P_ZOOM] >= 0.65 && s[P_ZOOM] <= 2.6
+        assert s[P_CELL_W].is_finite() && s[P_CELL_W] > 0.0
+        assert s[P_ROW_H].is_finite() && s[P_ROW_H] > 0.0
+        assert s[P_LEFT].is_finite() && s[P_TOP].is_finite()
+    }
+}
+
+test "randomized player interactions reach plucks and zooms" {
+    simulate_player(42, 12, true)
+}
+
+@tag("simulation")
+test "randomized player interaction simulation preserves invariants" (seed: u64) {
+    simulate_player(seed, 2, false)
+}
+
+priv fn simulate_player(seed: u64, trials: u64, check_reach: bool) needs { std.test.Asserts } {
     let proof = verify.simulate(
         "player_invariants",
-        .{ seed: 42, trials: 12, max_steps: 18 },
+        .{ seed, trials, max_steps: 18 },
     ) { mut t, mut rt =>
         let reduce = t.pick(2).to_i32()
         let (g, s) = setup_player(reduce)
@@ -189,8 +229,12 @@ test "randomized player interaction simulation preserves invariants" {
             }
             let dt_ms = (t.pick(55) + 1).to_f64()
             frame(mut g, mut s, dt_ms, now)
-            rt.sometimes("plucked", g[W_FLYING] > 0.0)
-            rt.sometimes("zoomed", s[P_ZOOM] != 1.0)
+            // Only the fixed campaign promises both gestures. A short sequence
+            // can legitimately miss the flower entirely (for example, seed 48).
+            if check_reach {
+                rt.sometimes("plucked", g[W_FLYING] > 0.0)
+                rt.sometimes("zoomed", s[P_ZOOM] != 1.0)
+            }
             if !s[P_ZOOM].is_finite() || s[P_ZOOM] < 0.65 || s[P_ZOOM] > 2.6 {
                 return verify.Check.fail("frame", .Custom("zoom_bounds"), "zoom escaped [0.65, 2.6]")
             }
