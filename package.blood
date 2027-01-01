@@ -2,7 +2,7 @@
 /// WebAssembly. No host imports, no ambient capabilities, no FFI symbols beyond its exports.
 Package {
     name: "rose"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     src: "."
     test_deps: [Dep { name: "verify", source: .Blood }]
     caps: []

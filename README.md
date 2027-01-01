@@ -42,7 +42,7 @@ Node runs the TypeScript directly. The packer strips types from `garden.ts` and 
 
 ### Change the flower
 
-Use [Blood](https://github.com/anomalyco/blood) 0.0.28. On macOS, keep Apple Clang first on `PATH` for native tests. Only `./build.sh` needs LLVM and LLD 22 on `PATH`; on Apple Silicon it finds Homebrew’s installations automatically.
+Use [Blood](https://github.com/anomalyco/blood) 0.0.30. For native tests on Apple Silicon, keep Apple Clang 17+ first on `PATH`. Linux ARM64 requires Clang 18+. Only `./build.sh` needs LLVM and LLD 22 on `PATH`; on Apple Silicon it finds Homebrew’s installations automatically.
 
 After editing the Blood sources, run these commands from the project directory:
 
@@ -85,7 +85,7 @@ The browser handles text smoothing and compositing, including the soft glow. The
 
 ## Test
 
-For the full suite, install [just](https://just.systems/), Blood 0.0.28, Node.js 26.15.1 and Bun 1.5.0. Set up the dependencies and browsers once:
+For the full suite, install [just](https://just.systems/), Blood 0.0.30, Node.js 26.15.1 and Bun 1.5.0. Set up the dependencies and browsers once:
 
 ```sh
 bun install --frozen-lockfile
