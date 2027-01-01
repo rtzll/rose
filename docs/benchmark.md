@@ -19,7 +19,7 @@ Mean milliseconds per frame, with the 95th percentile in parentheses. Lower is f
 | WebKit | Pull | 120 | 9.09 (10.00) | 9.43 (12.00) |
 | WebKit | Seven plucks | 180 | 11.98 (15.00) | 11.51 (13.00) |
 
-The [benchmark](../scripts/bench.mjs) advances a fixed clock, times each frame and reads a pixel from the glow canvas to flush deferred work. Drawing and simulation are included. Display presentation, CSS composition and audio are excluded. The readback itself can affect timings.
+The [benchmark](../scripts/bench.ts) advances a fixed clock, times each frame and reads a pixel from the glow canvas to flush deferred work. Drawing and simulation are included. Display presentation, CSS composition and audio are excluded. The readback itself can affect timings.
 
 - **Full bloom** measures the open rose after warmup.
 - **Single pluck** measures the first second after releasing a petal.
@@ -45,15 +45,15 @@ In a 60 Hz Chromium replay, the two trace peaks landed 17 and 217 ms after the h
 | HTML with gzip | 28,832 | 32,592 |
 | HTML with Brotli | 26,874 | 30,582 |
 
-[The size script](../scripts/size.mjs) compresses complete production pages with Node 26.15.1’s default settings. These are local response body sizes, excluding HTTP headers. Cloudflare’s settings may produce slightly different numbers. Social cards and demo files are separate from the player.
+[The size script](../scripts/size.ts) compresses complete production pages with Node 26.15.1’s default settings. These are local response body sizes, excluding HTTP headers. Cloudflare’s settings may produce slightly different numbers. Social cards and demo files are separate from the player.
 
-The production build uses Zopfli to gzip the Wasm before Base64 encoding. The browser unpacks it once at startup. The standalone HTML works offline with native gzip streams. If gzip decoding is unavailable or fails on the hosted page, Rose also downloads `rose.wasm`. The [browser tests](../scripts/browser.mjs) check both fallback cases and verify that the normal path makes no Wasm request.
+The production build uses Zopfli to gzip the Wasm before Base64 encoding. The browser unpacks it once at startup. The standalone HTML works offline with native gzip streams. If gzip decoding is unavailable or fails on the hosted page, Rose also downloads `rose.wasm`. The [browser tests](../scripts/browser.ts) check both fallback cases and verify that the normal path makes no Wasm request.
 
 ## Interaction checks
 
-[Module tests](../test.mjs) check that lifting starts immediately, the label waits 180 ms, reaches half opacity at 230 ms and finishes at 280 ms. Moving to a different part restarts the delay. Pressing or leaving hides the label immediately. They also check both heartbeat peaks at 59 and 102 BPM, elastic drag, stereo placement, droplet breakup, adhesion, regrowth notes and the separate leaf and thorn sounds. Reduced motion keeps the trace still while the audio clock runs.
+[Module tests](../test.ts) check that lifting starts immediately, the label waits 180 ms, reaches half opacity at 230 ms and finishes at 280 ms. Moving to a different part restarts the delay. Pressing or leaving hides the label immediately. They also check both heartbeat peaks at 59 and 102 BPM, elastic drag, stereo placement, droplet breakup, adhesion, regrowth notes and the separate leaf and thorn sounds. Reduced motion keeps the trace still while the audio clock runs.
 
-The [demo recorder](../scripts/demo.mjs) checks the pull on petal 28 and verifies that the next seven petals burst from stationary clicks. It also checks the fold after rapid plucks, the replacement label on petal 31 and stereo separation in the rendered audio.
+The [demo recorder](../scripts/demo.ts) checks the pull on petal 28 and verifies that the next seven petals burst from stationary clicks. It also checks the fold after rapid plucks, the replacement label on petal 31 and stereo separation in the rendered audio.
 
 ## Reproduce
 
@@ -62,12 +62,12 @@ Follow the [README](../README.md#test) to install the test dependencies. From a 
 ```sh
 previous=$(mktemp -d)
 git archive bfa26ec | tar -x -C "$previous"
-(cd "$previous" && bun install --frozen-lockfile && node pack.mjs --production)
-node pack.mjs --production
+(cd "$previous" && bun install --frozen-lockfile && bun run build:production)
+node pack.ts --production
 old="$previous/dist/index.html"
-node scripts/size.mjs "$old" dist/index.html
-ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/chromium" node scripts/bench.mjs "$old" dist/index.html
-ENGINE=webkit ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/webkit" node scripts/bench.mjs "$old" dist/index.html
+node scripts/size.ts "$old" dist/index.html
+ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/chromium" node scripts/bench.ts "$old" dist/index.html
+ENGINE=webkit ROUNDS=2 INTERACTIONS=1 SHOTS="$previous/webkit" node scripts/bench.ts "$old" dist/index.html
 ```
 
 Set `LIVE=1` instead of `INTERACTIONS` and `SHOTS` to measure animation callback intervals without readback. Omit the HTML paths to time only the current build.

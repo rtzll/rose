@@ -8,7 +8,7 @@
 
 Press **S** and watch the bloom contract with the heartbeat. Pull a petal slowly until you hear the pitch rise, then let go. Click a few more and the rose folds inward. As the petals grow back, they play a little melody.
 
-Blood grows the petals in 3D, draws each character and synthesizes the sound as you play. A small JavaScript bridge connects the result to Canvas, Web Audio and browser events.
+Blood grows the petals in 3D, draws each character and synthesizes the sound as you play. A small TypeScript bridge connects the result to Canvas, Web Audio and browser events.
 
 ## Play
 
@@ -31,13 +31,14 @@ Rose opens as a bud. With reduced motion enabled it starts in full bloom and ski
 
 ## Run locally
 
-The [compiled WebAssembly module](rose.wasm) is included. With Node.js installed (see [tested version](.node-version)), run this from the project directory.
+The [compiled WebAssembly module](rose.wasm) is included. With [Node.js 26.15.1](.node-version), build and test offline without installing dependencies:
 
 ```sh
-node pack.mjs
+node test.ts
+node pack.ts
 ```
 
-Open `dist/index.html` directly for offline play. For browsers without `DecompressionStream`, run `python3 -m http.server 8000 --directory dist` and open [localhost:8000](http://localhost:8000/) to load the separate Wasm file.
+Node runs the TypeScript directly. The packer strips types from `garden.ts` and embeds classic JavaScript and compressed Wasm in `dist/index.html`. Open it directly for offline play. For browsers without `DecompressionStream`, run `python3 -m http.server 8000 --directory dist` and open [localhost:8000](http://localhost:8000/) to load the separate Wasm file.
 
 ### Change the flower
 
@@ -49,7 +50,7 @@ After editing the Blood sources, run these commands from the project directory:
 blood pkg fetch
 blood test
 ./build.sh
-node test.mjs
+node test.ts
 ```
 
 The build targets `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds the page.
@@ -78,29 +79,37 @@ The build targets `wasm32-unknown-unknown`, replaces `rose.wasm` and rebuilds th
 | [player.blood](player.blood) | Picks the visible part under the pointer, times the hover labels and handles flicks, pinch zoom and the animation clock. |
 | [pixels.blood](pixels.blood) | Builds a bitmap typeface and its nine palettes, updates changed tiles in a 1792 × 1800 RGBA buffer and computes the pulse trace and particle trails. |
 | [sound.blood](sound.blood) | Synthesizes the heartbeat, material sounds and chimes, and chooses stereo positions and regrowth notes. |
-| [garden.js](garden.js) | Connects browser events to WebAssembly, presents the framebuffer and overlays in Canvas, and plays cached samples through Web Audio with a feedback delay. |
+| [garden.ts](garden.ts) | Connects browser events to WebAssembly, presents the framebuffer and overlays in Canvas, and plays cached samples through Web Audio with a feedback delay. |
 
 The browser handles text smoothing and compositing, including the soft glow. The Wasm module runs without host imports. You can generate the flower, individual pixels and audio samples directly in Node.js.
 
 ## Test
 
-```sh
-blood pkg fetch
-blood check
-blood lint --dead
-blood test
-blood test --guard
-```
+For the full suite, install [just](https://just.systems/), Blood 0.0.28, Node.js 26.15.1 and Bun 1.5.0. Set up the dependencies and browsers once:
 
 ```sh
 bun install --frozen-lockfile
-bun run test
-bun run build:production
 bunx playwright install --only-shell chromium webkit
-bun run test:browser
 ```
 
-Native Blood tests ([rose_tests.blood](rose_tests.blood), [sound_tests.blood](sound_tests.blood), [pixels_tests.blood](pixels_tests.blood) and [player_tests.blood](player_tests.blood)) verify math/RNG properties, grid determinism, dirty-rect rendering, PCM bounds, stateful interaction invariants with `verify`, and zero-allocation hot paths with `@budget(max_heap_allocs: 0)`. [Module tests](test.mjs) check the compiled WebAssembly ABI, growth, picking, droplet origins, simultaneous bursts, falling leaves and thorns, regrowth, numbering, framebuffer redraws, pinch zoom and PCM output at three sample rates. [Browser tests](scripts/browser.mjs) check the built page, audio, touch input and social cards. The [GitHub Actions workflow](.github/workflows/test.yml) runs all Blood and browser checks without publishing.
+`just check` runs both [CI suites](.github/workflows/test.yml): Oxfmt, type-aware Oxlint, strict TypeScript, Blood checks and lint, native and guarded tests, WebAssembly regression tests, the production build and browser tests in Chromium and WebKit. It uses the checked-in `rose.wasm`. After changing Blood code, [rebuild the module](#change-the-flower) first.
+
+Use `just test` for a quick WebAssembly check, `bun run check` for TypeScript and formatting checks, `just fmt` to apply formatting and `just build` for the offline page.
+
+### Stress and replay
+
+```sh
+just stress             # start at seed 42
+just stress 20270101    # choose a different starting seed
+```
+
+Each run checks 256 consecutive seeds for bloom determinism, player interactions and pinch gestures during resizes. Blood then fuzzes 4,096 gesture sequences in its VM. The starting seed controls the first phase. To replay a seed, run `blood test --release --tag simulation,fuzz --seed 48` with the failing seed. For a minimized case, use the `blood test --replay` command Blood prints.
+
+### Coverage
+
+Native Blood tests ([rose_tests.blood](rose_tests.blood), [sound_tests.blood](sound_tests.blood), [pixels_tests.blood](pixels_tests.blood) and [player_tests.blood](player_tests.blood)) verify math/RNG properties, grid determinism, dirty-rect rendering, PCM bounds, stateful interaction invariants with `verify`, and zero-allocation hot paths with `@budget(max_heap_allocs: 0)`. [Module tests](test.ts) check the compiled WebAssembly ABI, growth, picking, droplet origins, simultaneous bursts, falling leaves and thorns, regrowth, numbering, framebuffer redraws, pinch zoom and PCM output at three sample rates.
+
+[Browser tests](scripts/browser.ts) check the built page, audio, touch input and social cards. Tests, benchmarks and captures [mute the browser's audio output](scripts/silent-browser.ts). The player still schedules real sounds, and the demo records stereo audio offline.
 
 ## Benchmark
 
